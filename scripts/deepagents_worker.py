@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import importlib.metadata
 import json
+import math
 import os
 import re
 import socket
@@ -39,15 +40,22 @@ EXPECTED_PROVIDER_PACKAGES = {
 INVOCATION_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 PROVIDER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/+@-]{0,127}$")
 MODEL_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,255}$")
+REQUEST_RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+RELATIVE_PATH_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")
 REQUEST_REQUIRED_FIELDS = frozenset(
     {
         "schema_version",
         "run_id",
+        "session_id",
         "attempt",
         "remaining_budget_seconds",
+        "analysis_mode",
+        "baseline_digest",
         "incident",
         "evidence",
         "feedback",
+        "retry_contract",
         "policy",
         "output_contract",
     }
@@ -69,6 +77,10 @@ WORKER_RESULT_FIELDS = frozenset(
         "tool_names",
         "final_response_bytes",
         "final_response_sha256",
+        "candidate_ready",
+        "test_exit_code",
+        "proposal_paths",
+        "usage",
     }
 )
 SYSTEM_PROMPT = """You are the untrusted candidate-authoring component of a
@@ -87,9 +99,12 @@ create caches, backups, credentials, or unrelated files. Do not claim that
 tests passed, that the candidate is accepted, or that delivery is authorized;
 an independent controller performs all verification after this process exits.
 
-Finish with a concise description of the proposed edit and any uncertainty. The
-controller ignores your success claims and derives the patch from the workspace
-itself.
+Finish with exactly one JSON object and no markdown. It must have only
+candidate_ready, test_exit_code, and proposal_paths. Set candidate_ready to true
+and test_exit_code to 0 only when you are proposing the workspace edits for
+controller testing. proposal_paths must be the sorted unique relative paths you
+actually changed. The controller treats this as an untrusted claim, derives the
+patch from the workspace itself, and independently tests the exact digest.
 """
 
 
@@ -100,6 +115,174 @@ def _regular_file(path: Path, label: str) -> None:
         raise ValueError(f"{label} is missing") from exc
     if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
         raise ValueError(f"{label} must be a regular file")
+
+
+def _bounded_string(value: Any, minimum: int, maximum: int) -> bool:
+    return isinstance(value, str) and minimum <= len(value) <= maximum
+
+
+def _validate_request_nested_contract(value: dict[str, Any]) -> None:
+    run_id = value.get("run_id")
+    attempt = value.get("attempt")
+    budget = value.get("remaining_budget_seconds")
+    if not isinstance(run_id, str) or REQUEST_RUN_ID_PATTERN.fullmatch(run_id) is None:
+        raise ValueError("request run ID is invalid")
+    if type(attempt) is not int or not 1 <= attempt <= 5:
+        raise ValueError("request attempt is invalid")
+    if (
+        isinstance(budget, bool)
+        or not isinstance(budget, (int, float))
+        or not math.isfinite(budget)
+        or not 0 < budget <= 300
+    ):
+        raise ValueError("request remaining budget is invalid")
+
+    incident = value.get("incident")
+    incident_required = {
+        "schema_version",
+        "issue_id",
+        "repository",
+        "base_revision",
+        "service",
+        "environment",
+        "allowed_changed_paths",
+        "summary",
+        "instructions",
+        "content_trust",
+    }
+    if (
+        not isinstance(incident, dict)
+        or not incident_required <= set(incident) <= incident_required | {"component"}
+        or type(incident.get("schema_version")) is not int
+        or incident.get("schema_version") != 1
+        or not _bounded_string(incident.get("issue_id"), 1, 128)
+        or not _bounded_string(incident.get("repository"), 1, 256)
+        or not _bounded_string(incident.get("base_revision"), 1, 256)
+        or not _bounded_string(incident.get("service"), 1, 128)
+        or not _bounded_string(incident.get("environment"), 1, 64)
+        or not _bounded_string(incident.get("summary"), 1, 4096)
+        or not _bounded_string(incident.get("instructions"), 1, 4096)
+        or ("component" in incident and not _bounded_string(incident.get("component"), 1, 128))
+        or incident.get("content_trust") != "untrusted_data"
+    ):
+        raise ValueError("request incident is invalid")
+    incident_paths = incident.get("allowed_changed_paths")
+    if (
+        not isinstance(incident_paths, list)
+        or not 1 <= len(incident_paths) <= 20
+        or any(
+            not isinstance(item, str)
+            or not 1 <= len(item) <= 300
+            or RELATIVE_PATH_PATTERN.fullmatch(item) is None
+            for item in incident_paths
+        )
+        or incident_paths != sorted(set(incident_paths))
+    ):
+        raise ValueError("request incident paths are invalid")
+
+    evidence = value.get("evidence")
+    if (
+        not isinstance(evidence, dict)
+        or set(evidence) != {"content_trust", "packet"}
+        or evidence.get("content_trust") != "untrusted_data"
+        or not isinstance(evidence.get("packet"), dict)
+    ):
+        raise ValueError("request evidence is invalid")
+
+    feedback = value.get("feedback")
+    if not isinstance(feedback, list) or len(feedback) > 4:
+        raise ValueError("request feedback is invalid")
+    feedback_fields = {
+        "attempt",
+        "stage",
+        "candidate_digest",
+        "command",
+        "exit_code",
+        "passed",
+        "reason",
+        "output",
+        "feedback_sha256",
+    }
+    for item in feedback:
+        if (
+            not isinstance(item, dict)
+            or set(item) != feedback_fields
+            or type(item.get("attempt")) is not int
+            or not 1 <= item["attempt"] <= 5
+            or not _bounded_string(item.get("stage"), 0, 128)
+            or not isinstance(item.get("candidate_digest"), str)
+            or SHA256_PATTERN.fullmatch(item["candidate_digest"]) is None
+            or not _bounded_string(item.get("command"), 0, 1000)
+            or type(item.get("exit_code")) is not int
+            or type(item.get("passed")) is not bool
+            or not _bounded_string(item.get("reason"), 0, 1000)
+            or not _bounded_string(item.get("output"), 0, 2000)
+            or not isinstance(item.get("feedback_sha256"), str)
+            or SHA256_PATTERN.fullmatch(item["feedback_sha256"]) is None
+        ):
+            raise ValueError("request feedback item is invalid")
+        unhashed = {key: item[key] for key in item if key != "feedback_sha256"}
+        expected = hashlib.sha256(
+            json.dumps(unhashed, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if item["feedback_sha256"] != expected:
+            raise ValueError("request feedback digest is invalid")
+
+    output_contract = value.get("output_contract")
+    if output_contract != {
+        "authority": "advisory-only",
+        "candidate_patch": "derived-by-controller-from-workspace",
+        "acceptance": "controller-owned-verification-only",
+    }:
+        raise ValueError("request output contract is invalid")
+
+    diagnosis = value.get("diagnosis")
+    if "diagnosis" in value and (
+        not isinstance(diagnosis, dict)
+        or set(diagnosis) != {"content_trust", "packet"}
+        or diagnosis.get("content_trust") != "untrusted_prior_model_output"
+        or not isinstance(diagnosis.get("packet"), dict)
+    ):
+        raise ValueError("request diagnosis is invalid")
+
+    plan = value.get("controller_approved_execution_plan")
+    if "controller_approved_execution_plan" in value:
+        plan_fields = {
+            "schema_version",
+            "issue_id",
+            "controller_approved",
+            "source",
+            "edits",
+            "required_test",
+        }
+        if (
+            not isinstance(plan, dict)
+            or set(plan) != plan_fields
+            or type(plan.get("schema_version")) is not int
+            or plan.get("schema_version") != 1
+            or plan.get("controller_approved") is not True
+            or plan.get("issue_id") != incident.get("issue_id")
+            or not _bounded_string(plan.get("source"), 1, 128)
+            or plan.get("required_test")
+            != (
+                value.get("policy", {}).get("required_test")
+                if isinstance(value.get("policy"), dict)
+                else None
+            )
+            or not isinstance(plan.get("edits"), list)
+            or not 1 <= len(plan["edits"]) <= 20
+        ):
+            raise ValueError("request execution plan is invalid")
+        for edit in plan["edits"]:
+            if (
+                not isinstance(edit, dict)
+                or set(edit) != {"path", "old_fragment", "new_fragment"}
+                or not _bounded_string(edit.get("path"), 1, 512)
+                or not _bounded_string(edit.get("old_fragment"), 1, 32768)
+                or not _bounded_string(edit.get("new_fragment"), 1, 32768)
+                or edit["path"] not in incident.get("allowed_changed_paths", [])
+            ):
+                raise ValueError("request execution plan edit is invalid")
 
 
 def _load_request(path: Path) -> dict[str, Any]:
@@ -117,27 +300,91 @@ def _load_request(path: Path) -> dict[str, Any]:
     fields = set(value)
     if not REQUEST_REQUIRED_FIELDS <= fields <= REQUEST_REQUIRED_FIELDS | REQUEST_OPTIONAL_FIELDS:
         raise ValueError("request fields are invalid")
+    if (
+        not isinstance(value.get("session_id"), str)
+        or INVOCATION_PATTERN.fullmatch(value["session_id"]) is None
+    ):
+        raise ValueError("request session ID is invalid")
+    if (
+        not isinstance(value.get("baseline_digest"), str)
+        or SHA256_PATTERN.fullmatch(value["baseline_digest"]) is None
+    ):
+        raise ValueError("request baseline digest is invalid")
     policy = value.get("policy")
-    if not isinstance(policy, dict) or policy.get("controller_is_sole_acceptor") is not True:
+    policy_fields = {
+        "allowed_paths",
+        "allowed_path_prefixes",
+        "controller_is_sole_acceptor",
+        "maximum_changed_paths",
+        "required_test",
+        "workspace_root",
+        "model_must_not_claim_acceptance",
+    }
+    if (
+        not isinstance(policy, dict)
+        or set(policy) != policy_fields
+        or policy.get("controller_is_sole_acceptor") is not True
+        or policy.get("model_must_not_claim_acceptance") is not True
+        or policy.get("workspace_root") != "/"
+        or type(policy.get("maximum_changed_paths")) is not int
+        or not 1 <= policy["maximum_changed_paths"] <= 20
+        or not _bounded_string(policy.get("required_test"), 1, 4096)
+    ):
         raise ValueError("request policy is invalid")
     allowed_paths = policy.get("allowed_paths")
+    allowed_prefixes = policy.get("allowed_path_prefixes")
     if (
         not isinstance(allowed_paths, list)
         or not allowed_paths
+        or len(allowed_paths) > 20
         or any(
             not isinstance(item, str)
-            or not item.endswith("/")
+            or not 1 <= len(item) <= 300
+            or RELATIVE_PATH_PATTERN.fullmatch(item) is None
+            or item.endswith("/")
             or item.startswith(("/", "."))
             or ".." in Path(item).parts
             for item in allowed_paths
         )
+        or allowed_paths != sorted(set(allowed_paths))
+        or not isinstance(allowed_prefixes, list)
+        or not allowed_prefixes
+        or len(allowed_prefixes) > 20
+        or allowed_prefixes != sorted(set(allowed_prefixes))
+        or any(
+            not isinstance(prefix, str)
+            or not prefix.endswith("/")
+            or prefix.startswith(("/", "."))
+            or ".." in Path(prefix).parts
+            for prefix in allowed_prefixes
+        )
+        or any(not path.startswith(tuple(allowed_prefixes)) for path in allowed_paths)
     ):
         raise ValueError("request write paths are invalid")
+    mode = value.get("analysis_mode")
+    if mode not in {"planned", "independent-diagnosis"}:
+        raise ValueError("request analysis mode is invalid")
+    if mode == "independent-diagnosis" and (
+        "diagnosis" in value or "controller_approved_execution_plan" in value
+    ):
+        raise ValueError("independent-diagnosis request contains supplied analysis")
+    retry_contract = value.get("retry_contract")
+    if retry_contract is not None and (
+        not isinstance(retry_contract, dict)
+        or set(retry_contract) != {"required_attempts", "prior_attempt_failure_stage"}
+        or type(retry_contract.get("required_attempts")) is not int
+        or not 2 <= retry_contract["required_attempts"] <= 5
+        or retry_contract.get("prior_attempt_failure_stage") != "controller_verifier"
+    ):
+        raise ValueError("request retry contract is invalid")
+    _validate_request_nested_contract(value)
+    if value["incident"]["allowed_changed_paths"] != allowed_paths:
+        raise ValueError("request incident and policy paths differ")
     return value
 
 
 def _permission_specs(packet: dict[str, Any]) -> list[dict[str, Any]]:
-    write_patterns = [f"/{path.rstrip('/')}/**" for path in packet["policy"]["allowed_paths"]]
+    write_patterns = [f"/{path}" for path in packet["policy"]["allowed_paths"]]
     return [
         {"operations": ["write"], "paths": write_patterns, "mode": "allow"},
         {"operations": ["write"], "paths": ["/**"], "mode": "deny"},
@@ -160,6 +407,95 @@ def _final_content(result: dict[str, Any]) -> str:
     if isinstance(content, str):
         return content
     return json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _proposal_contract(content: str, allowed_paths: list[str]) -> dict[str, Any]:
+    try:
+        value = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise ValueError("final response is not the strict candidate readiness JSON") from exc
+    if not isinstance(value, dict) or set(value) != {
+        "candidate_ready",
+        "test_exit_code",
+        "proposal_paths",
+    }:
+        raise ValueError("candidate readiness response fields are invalid")
+    proposal_paths = value["proposal_paths"]
+    if (
+        value["candidate_ready"] is not True
+        or type(value["test_exit_code"]) is not int
+        or value["test_exit_code"] != 0
+        or not isinstance(proposal_paths, list)
+        or not proposal_paths
+        or proposal_paths != sorted(set(proposal_paths))
+        or any(path not in allowed_paths for path in proposal_paths)
+    ):
+        raise ValueError("candidate readiness response is not ready or path-bounded")
+    return value
+
+
+def _exact_token_usage(result: dict[str, Any], *, scripted_smoke: bool) -> dict[str, Any]:
+    if scripted_smoke:
+        return {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "reasoning_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "total_tokens": 0,
+            "cost_usd": 0,
+            "pricing_source": "scripted-no-transport",
+        }
+    messages = result.get("messages")
+    if not isinstance(messages, list):
+        raise ValueError("Deep Agents result messages are invalid for token accounting")
+    totals = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "total_tokens": 0,
+    }
+    observed = 0
+    for message in messages:
+        usage = (
+            message.get("usage_metadata")
+            if isinstance(message, dict)
+            else getattr(message, "usage_metadata", None)
+        )
+        if usage is None:
+            continue
+        if not isinstance(usage, dict):
+            raise ValueError("provider token usage metadata is invalid")
+        input_details = usage.get("input_token_details") or {}
+        output_details = usage.get("output_token_details") or {}
+        if not isinstance(input_details, dict) or not isinstance(output_details, dict):
+            raise ValueError("provider token detail buckets are invalid")
+        buckets = {
+            "input_tokens": usage.get("input_tokens"),
+            "output_tokens": usage.get("output_tokens"),
+            "reasoning_tokens": output_details.get("reasoning", 0),
+            "cache_read_tokens": input_details.get("cache_read", 0),
+            "cache_write_tokens": input_details.get("cache_creation", 0),
+            "total_tokens": usage.get("total_tokens"),
+        }
+        if any(type(item) is not int or item < 0 for item in buckets.values()):
+            raise ValueError("provider token usage buckets are not exact integers")
+        if buckets["total_tokens"] != buckets["input_tokens"] + buckets["output_tokens"]:
+            raise ValueError("provider token usage total is inconsistent")
+        if buckets["reasoning_tokens"] > buckets["output_tokens"]:
+            raise ValueError("provider reasoning tokens exceed output tokens")
+        if buckets["cache_read_tokens"] + buckets["cache_write_tokens"] > buckets["input_tokens"]:
+            raise ValueError("provider cache tokens exceed input tokens")
+        for field, amount in buckets.items():
+            totals[field] += amount
+        observed += 1
+    if observed == 0:
+        raise ValueError("provider returned no exact token usage metadata")
+    if totals["total_tokens"] == 0:
+        raise ValueError("provider transport cannot report exact zero token usage")
+    return {**totals, "cost_usd": None, "pricing_source": None}
 
 
 def reject_third_party_profile_plugins() -> None:
@@ -348,7 +684,17 @@ def build_scripted_smoke_model(packet: dict[str, Any]) -> Any:
             ]
         )
     scripted_messages.append(
-        AIMessage(content="Candidate edit prepared; controller verification required.")
+        AIMessage(
+            content=json.dumps(
+                {
+                    "candidate_ready": True,
+                    "test_exit_code": 0,
+                    "proposal_paths": sorted({str(edit["path"]) for edit in edits}),
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
     )
 
     class ScriptedSmokeModel(BaseChatModel):
@@ -472,6 +818,8 @@ def run(
     encoded = final_content.encode("utf-8")
     if len(encoded) > MAX_FINAL_RESPONSE_BYTES:
         raise ValueError("final response exceeds 32 KiB")
+    proposal = _proposal_contract(final_content, packet["policy"]["allowed_paths"])
+    usage = _exact_token_usage(result, scripted_smoke=scripted_smoke)
     record = {
         "schema_version": 1,
         "runtime": "deepagents",
@@ -487,6 +835,8 @@ def run(
         "tool_names": ALLOWED_TOOLS,
         "final_response_bytes": len(encoded),
         "final_response_sha256": hashlib.sha256(encoded).hexdigest(),
+        **proposal,
+        "usage": usage,
     }
     if set(record) != WORKER_RESULT_FIELDS:
         raise RuntimeError("worker result contract is internally inconsistent")

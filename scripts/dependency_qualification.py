@@ -11,6 +11,7 @@ import os
 import re
 import tempfile
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -301,9 +302,12 @@ def _request_bytes(url: str) -> bytes:
         urllib.request.ProxyHandler({}),
         ValidatingRedirectHandler(),
     )
-    with opener.open(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
-        payload = response.read(MAX_HTTP_BYTES + 1)
-        final_url = response.url
+    try:
+        with opener.open(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+            payload = response.read(MAX_HTTP_BYTES + 1)
+            final_url = response.url
+    except urllib.error.HTTPError as exc:
+        raise QualificationError(f"upstream request failed with HTTP {exc.code}: {url}") from exc
     if len(payload) > MAX_HTTP_BYTES:
         raise QualificationError(f"upstream response exceeds {MAX_HTTP_BYTES} bytes: {url}")
     _validated_upstream_url(final_url)

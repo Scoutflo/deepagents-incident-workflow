@@ -166,7 +166,6 @@ Check the complete local setup without making a model request:
 
 ```bash
 ./scripts/run-local.sh preflight \
-  --with-docker \
   --require-deepagents \
   --deepagents-python .deepagents-runtime/bin/python \
   --deepagents-provider openai
@@ -210,7 +209,7 @@ Review a provider's retention and processing terms before using non-synthetic in
 Deep Agents Code (`deepagents-code`, command `dcode`) is a useful interactive coding product, but its headless client/server runtime has a broader trusted surface: project/user instruction discovery, persistent SQLite sessions and memory, hooks, plugins, MCP, `fetch_url`, optional shell access, update paths, and an unauthenticated localhost development server. The documented shell allowlist is not a containment boundary.
 
 The project therefore integrates the public SDK directly. [Deep Agents Code
-compatibility](docs/deep-agents-code.md) explains the current `dcode==0.1.65`
+compatibility](docs/deep-agents-code.md) explains the current `dcode==0.1.68`
 limitations and the conditions required before an optional CLI lane could be
 added. It would not replace the SDK-native core.
 

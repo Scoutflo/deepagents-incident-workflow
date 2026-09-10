@@ -62,6 +62,13 @@ The unit suite covers:
 - Python and TypeScript Deep Agents request, environment, process, tool,
   runtime-digest, memory, and cleanup boundaries;
 - strict request/result field contracts and public-schema/runtime drift checks;
+- planned versus independent-diagnosis fail-closed behavior;
+- exact scenario path permissions and worker proposal/host-diff equality;
+- per-attempt and aggregate token buckets, including reasoning-subset and null-cost rules;
+- retained retry feedback, fresh session/invocation, baseline, and digest linkage;
+- a trusted exact-attempt retry contract whose first candidate passes visible
+  repository tests, fails only held-out verification, and cannot publish early;
+- pre-serialization local-path redaction and final allowlisted SHA-256 manifests;
 - forged or malformed worker completion output;
 - no-patch success claims;
 - SDK process-group timeout termination;
@@ -93,8 +100,12 @@ Delivery eligibility requires all of the following:
 6. A clean workspace accepts the exact patch and produces the exact expected tree digest.
 7. The independent verification rerun also passes.
 8. Cleanup completes.
+9. The final retained-artifact manifest has no missing, extra, or changed file,
+   and all internal candidate, patch, verification, publication, usage, and
+   cleanup links still verify.
 
-An assistant message, worker result, stream event, rubric result, checkpoint value, or exit code without the complete receipt is never sufficient.
+An assistant message, worker readiness claim, stream event, rubric result,
+checkpoint value, or exit code without the complete receipt is never sufficient.
 
 ## SDK smoke rule
 

@@ -138,16 +138,40 @@ class DeepAgentsSdkSmokeTests(unittest.TestCase):
         packet = {
             "schema_version": 1,
             "run_id": "network-construction-test",
+            "session_id": "1" * 32,
             "attempt": 1,
             "remaining_budget_seconds": 30,
-            "incident": {},
-            "evidence": {},
+            "analysis_mode": "planned",
+            "baseline_digest": "2" * 64,
+            "incident": {
+                "schema_version": 1,
+                "issue_id": "SDK-TEST-1",
+                "repository": "example-org/example-service",
+                "base_revision": "synthetic-v1",
+                "service": "backend",
+                "environment": "test",
+                "allowed_changed_paths": ["app/subject.py"],
+                "summary": "Synthetic request contract test.",
+                "instructions": "Edit only the allowlisted fixture.",
+                "content_trust": "untrusted_data",
+            },
+            "evidence": {"content_trust": "untrusted_data", "packet": {}},
             "feedback": [],
+            "retry_contract": None,
             "policy": {
                 "controller_is_sole_acceptor": True,
-                "allowed_paths": ["app/"],
+                "allowed_paths": ["app/subject.py"],
+                "allowed_path_prefixes": ["app/"],
+                "maximum_changed_paths": 20,
+                "required_test": "python -m unittest discover -s tests -p test_*.py",
+                "workspace_root": "/",
+                "model_must_not_claim_acceptance": True,
             },
-            "output_contract": {},
+            "output_contract": {
+                "authority": "advisory-only",
+                "candidate_patch": "derived-by-controller-from-workspace",
+                "acceptance": "controller-owned-verification-only",
+            },
         }
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -217,12 +241,13 @@ class DeepAgentsSdkSmokeTests(unittest.TestCase):
             {
                 "policy": {
                     "controller_is_sole_acceptor": True,
-                    "allowed_paths": ["app/"],
+                    "allowed_paths": ["app/subject.py"],
+                    "allowed_path_prefixes": ["app/"],
                 }
             }
         )
         self.assertEqual(permissions[0]["mode"], "allow")
-        self.assertEqual(permissions[0]["paths"], ["/app/**"])
+        self.assertEqual(permissions[0]["paths"], ["/app/subject.py"])
         self.assertEqual(
             permissions[1], {"operations": ["write"], "paths": ["/**"], "mode": "deny"}
         )

@@ -6,6 +6,7 @@
   "service": "backend",
   "component": "event-consumer",
   "environment": "staging",
+  "allowed_changed_paths": ["app/example.py"],
   "evidence_window_minutes": 10,
   "summary": "Synthetic event processing failure used to qualify the workflow.",
   "instructions": "Use only the bounded evidence and allowed repository paths. Prepare a minimal candidate and run the required test command."

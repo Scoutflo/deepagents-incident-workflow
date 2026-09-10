@@ -15,6 +15,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import uuid
@@ -275,11 +276,15 @@ DEEPAGENTS_REQUEST_REQUIRED_FIELDS = frozenset(
     {
         "schema_version",
         "run_id",
+        "session_id",
         "attempt",
         "remaining_budget_seconds",
+        "analysis_mode",
+        "baseline_digest",
         "incident",
         "evidence",
         "feedback",
+        "retry_contract",
         "policy",
         "output_contract",
     }
@@ -301,10 +306,42 @@ DEEPAGENTS_WORKER_RESULT_FIELDS = frozenset(
         "tool_names",
         "final_response_bytes",
         "final_response_sha256",
+        "candidate_ready",
+        "test_exit_code",
+        "proposal_paths",
+        "usage",
     }
 )
+TOKEN_USAGE_FIELDS = frozenset(
+    {
+        "input_tokens",
+        "output_tokens",
+        "reasoning_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "total_tokens",
+        "cost_usd",
+        "pricing_source",
+    }
+)
+ANALYSIS_MODES = ("planned", "independent-diagnosis")
+DEEPAGENTS_INCIDENT_FIELDS = (
+    "schema_version",
+    "issue_id",
+    "repository",
+    "base_revision",
+    "service",
+    "component",
+    "environment",
+    "allowed_changed_paths",
+    "summary",
+    "instructions",
+)
+ARTIFACT_MANIFEST_VERSION = 1
+ARTIFACT_MANIFEST_NAME = "artifact-manifest.json"
 RUN_ID_PATTERN = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$")
 SUPPORTED_DEEPAGENTS_PROVIDERS = ("anthropic", "google_genai", "ollama", "openai")
+CANDIDATE_SOURCES = ("deepagents-real-model", "fixture-simulated-deepagents")
 DEEPAGENTS_PROVIDER_REQUIRED_ENVIRONMENT = {
     "anthropic": ("ANTHROPIC_API_KEY",),
     "google_genai": ("GOOGLE_API_KEY",),
@@ -434,6 +471,10 @@ class CandidateProvider(Protocol):
         """Return whether this provider can produce the requested semantic attempt."""
         ...
 
+    def usage_for_attempt(self, attempt: int) -> dict[str, Any]:
+        """Return the exact token buckets retained for one producer attempt."""
+        ...
+
     def create_candidate(
         self,
         *,
@@ -457,15 +498,22 @@ def read_json(path: Path) -> Any:
 def write_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
+    local_roots = [path.parent]
+    if RUN_ID_PATTERN.fullmatch(path.parent.name) is not None:
+        local_roots.append(path.parent.parent)
+    sanitized = redact_local_paths(value, local_roots)
     temporary.write_text(
-        json.dumps(redact(value), indent=2, sort_keys=True) + "\n",
+        json.dumps(sanitized, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     temporary.replace(path)
 
 
 def append_event(run_dir: Path, event: str, **details: Any) -> None:
-    record = {"at": utc_now(), "event": event, **redact(details)}
+    record = redact_local_paths(
+        {"at": utc_now(), "event": event, **details},
+        [run_dir, run_dir.parent],
+    )
     with (run_dir / "events.jsonl").open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(record, sort_keys=True) + "\n")
 
@@ -500,6 +548,25 @@ def redact_text(value: str) -> str:
         value = re.sub(pattern, "[REDACTED_TOKEN]", value)
     for marker in RAW_SENSITIVE_MARKERS:
         value = value.replace(marker, "[REDACTED]")
+    # Retained artifacts must not disclose host-specific package or home paths.
+    # Container paths such as /workspace are stable public protocol values and
+    # are intentionally left intact.
+    local_roots = {
+        str(PACKAGE_ROOT.absolute()),
+        str(PACKAGE_ROOT.resolve()),
+        str(Path.home().absolute()),
+        str(Path.home().resolve()),
+    }
+    for environment_name in ("PWD", "OLDPWD"):
+        raw = os.environ.get(environment_name)
+        if raw:
+            try:
+                local_roots.add(str(Path(raw).resolve()))
+            except OSError:
+                pass
+    for root in sorted(local_roots, key=len, reverse=True):
+        if root not in {"/", "."}:
+            value = value.replace(root, "[REDACTED_LOCAL_PATH]")
     return value
 
 
@@ -517,6 +584,38 @@ def redact(value: Any) -> Any:
                 result[key] = redact(item)
         return result
     return value
+
+
+def _replace_text_recursive(value: Any, needle: str, replacement: str) -> Any:
+    if isinstance(value, str):
+        return value.replace(needle, replacement)
+    if isinstance(value, list):
+        return [_replace_text_recursive(item, needle, replacement) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _replace_text_recursive(item, needle, replacement) for key, item in value.items()
+        }
+    return value
+
+
+def redact_local_paths(value: Any, roots: list[Path]) -> Any:
+    """Redact caller-known host roots before a retained value is hashed or written."""
+    sanitized = redact(value)
+    local_roots: set[str] = set()
+    for root in roots:
+        local_roots.add(str(root.absolute()))
+        try:
+            local_roots.add(str(root.resolve()))
+        except OSError:
+            pass
+    for local_root in sorted(local_roots, key=len, reverse=True):
+        if local_root not in {"/", "."}:
+            sanitized = _replace_text_recursive(
+                sanitized,
+                local_root,
+                "[REDACTED_LOCAL_PATH]",
+            )
+    return sanitized
 
 
 def sensitive_environment_names() -> list[str]:
@@ -567,7 +666,11 @@ def remaining_seconds(deadline: float) -> float:
     return remaining
 
 
-def bounded_controller_feedback(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def bounded_controller_feedback(
+    items: list[dict[str, Any]],
+    *,
+    retained_root: Path | None = None,
+) -> list[dict[str, Any]]:
     """Return only the small, redacted verifier feedback surface exposed to Deep Agents."""
     bounded: list[dict[str, Any]] = []
     allowed = (
@@ -579,6 +682,7 @@ def bounded_controller_feedback(items: list[dict[str, Any]]) -> list[dict[str, A
         "passed",
         "reason",
         "output",
+        "feedback_sha256",
     )
     for item in items[-MAX_DEEPAGENTS_FEEDBACK_ITEMS:]:
         if not isinstance(item, dict):
@@ -588,8 +692,73 @@ def bounded_controller_feedback(items: list[dict[str, Any]]) -> list[dict[str, A
             record["output"] = str(record["output"])[-MAX_DEEPAGENTS_FEEDBACK_OUTPUT:]
         if "reason" in record:
             record["reason"] = str(record["reason"])[:1000]
-        bounded.append(redact(record))
+        supplied_digest = record.pop("feedback_sha256", None)
+        record = redact_local_paths(
+            record,
+            [retained_root, retained_root.parent] if retained_root is not None else [],
+        )
+        calculated_digest = hashlib.sha256(
+            json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if supplied_digest is not None and supplied_digest != calculated_digest:
+            raise PolicyDenied("controller feedback digest is invalid")
+        record["feedback_sha256"] = calculated_digest
+        bounded.append(record)
     return bounded
+
+
+def controller_feedback_record(
+    *,
+    attempt: int,
+    candidate_digest: str,
+    test_result: dict[str, Any],
+    verification: dict[str, Any] | None = None,
+    retained_root: Path | None = None,
+) -> dict[str, Any]:
+    """Derive one canonical retry edge exclusively from controller evidence."""
+    if verification is None:
+        source = test_result
+        stage = "controller_test"
+        reason = "required controller test failed"
+    else:
+        verification_test = verification.get("test")
+        if not isinstance(verification_test, dict):
+            raise PolicyDenied("independent verification feedback source is invalid")
+        source = verification_test
+        stage = "independent_verification"
+        reason = "independent verifier rejected the exact candidate digest"
+    record = {
+        "attempt": attempt,
+        "stage": stage,
+        "candidate_digest": candidate_digest,
+        "command": source.get("command"),
+        "exit_code": source.get("exit_code"),
+        "passed": False,
+        "reason": reason,
+        "output": source.get("output"),
+    }
+    if source.get("passed") is not False:
+        raise PolicyDenied("controller feedback source did not fail")
+    return bounded_controller_feedback([record], retained_root=retained_root)[0]
+
+
+def validate_exact_allowed_paths(paths: Any) -> list[str]:
+    """Return a strict, package-prefix-bounded scenario path allowlist."""
+    if (
+        not isinstance(paths, list)
+        or not paths
+        or len(paths) > MAX_DEEPAGENTS_CHANGED_PATHS
+        or any(not isinstance(path, str) or not 1 <= len(path) <= 300 for path in paths)
+        or paths != sorted(set(paths))
+    ):
+        raise PolicyDenied("scenario exact changed-path policy is missing or invalid")
+    for path in paths:
+        candidate = Path(path)
+        if candidate.is_absolute() or ".." in candidate.parts or path.endswith("/"):
+            raise PolicyDenied("scenario exact changed-path policy is unsafe")
+        if not path.startswith(ALLOWED_PATCH_PREFIXES):
+            raise PolicyDenied("scenario exact changed-path policy exceeds workflow policy")
+    return list(paths)
 
 
 def build_deepagents_request(
@@ -600,39 +769,54 @@ def build_deepagents_request(
     evidence: dict[str, Any],
     feedback: list[dict[str, Any]],
     deadline: float,
+    exact_allowed_paths: list[str],
+    baseline_digest: str,
+    session_id: str,
+    retry_contract: dict[str, Any] | None = None,
+    analysis_mode: str = "planned",
     diagnosis: dict[str, Any] | None = None,
     execution_plan: dict[str, Any] | None = None,
+    retained_root: Path | None = None,
 ) -> dict[str, Any]:
     """Build the exact, bounded data packet mounted read-only for one attempt."""
-    incident_fields = (
-        "schema_version",
-        "issue_id",
-        "repository",
-        "base_revision",
-        "service",
-        "component",
-        "environment",
-        "summary",
-        "instructions",
-    )
+    allowed_paths = validate_exact_allowed_paths(exact_allowed_paths)
+    if validate_exact_allowed_paths(incident.get("allowed_changed_paths")) != allowed_paths:
+        raise PolicyDenied("incident and scenario exact changed-path policies differ")
+    if not _is_sha256(baseline_digest):
+        raise PolicyDenied("Deep Agents request baseline digest is invalid")
+    if DEEPAGENTS_INVOCATION_PATTERN.fullmatch(session_id) is None:
+        raise PolicyDenied("Deep Agents request session ID is invalid")
+    if analysis_mode not in ANALYSIS_MODES:
+        raise PolicyDenied("Deep Agents analysis mode is invalid")
+    if analysis_mode == "independent-diagnosis" and (
+        diagnosis is not None or execution_plan is not None
+    ):
+        raise PolicyDenied(
+            "independent-diagnosis mode forbids supplied diagnosis or execution plan"
+        )
     packet = {
         "schema_version": DEEPAGENTS_REQUEST_VERSION,
         "run_id": run_id,
+        "session_id": session_id,
         "attempt": attempt,
         "remaining_budget_seconds": round(
             min(MAX_DEEPAGENTS_ATTEMPT_SECONDS, remaining_seconds(deadline)), 3
         ),
+        "analysis_mode": analysis_mode,
+        "baseline_digest": baseline_digest,
         "incident": {
-            **{key: incident[key] for key in incident_fields if key in incident},
+            **{key: incident[key] for key in DEEPAGENTS_INCIDENT_FIELDS if key in incident},
             "content_trust": "untrusted_data",
         },
         "evidence": {
             "content_trust": "untrusted_data",
             "packet": evidence,
         },
-        "feedback": bounded_controller_feedback(feedback),
+        "feedback": bounded_controller_feedback(feedback, retained_root=retained_root),
+        "retry_contract": validate_retry_contract(retry_contract),
         "policy": {
-            "allowed_paths": list(ALLOWED_PATCH_PREFIXES),
+            "allowed_paths": allowed_paths,
+            "allowed_path_prefixes": list(ALLOWED_PATCH_PREFIXES),
             "controller_is_sole_acceptor": True,
             "maximum_changed_paths": MAX_DEEPAGENTS_CHANGED_PATHS,
             "required_test": DEEPAGENTS_REQUIRED_TEST,
@@ -668,7 +852,7 @@ def build_deepagents_request(
             }:
                 raise PolicyDenied("Deep Agents execution plan edit fields are invalid")
             path = edit["path"]
-            if not isinstance(path, str) or not path.startswith(ALLOWED_PATCH_PREFIXES):
+            if not isinstance(path, str) or path not in allowed_paths:
                 raise PolicyDenied("Deep Agents execution plan contains a forbidden path")
             if not all(
                 isinstance(edit[key], str) and edit[key] for key in ("old_fragment", "new_fragment")
@@ -766,6 +950,7 @@ def validate_incident(incident: dict[str, Any]) -> None:
         "base_revision",
         "service",
         "environment",
+        "allowed_changed_paths",
         "evidence_window_minutes",
         "summary",
         "instructions",
@@ -773,10 +958,16 @@ def validate_incident(incident: dict[str, Any]) -> None:
     missing = sorted(required - set(incident))
     if missing:
         raise PolicyDenied(f"incident missing fields: {', '.join(missing)}")
+    optional = {"component", "data_classification"}
+    if set(incident) - required - optional:
+        raise PolicyDenied("incident contains unsupported fields")
     if incident["schema_version"] != 1:
         raise PolicyDenied("unsupported incident schema")
     if incident["repository"] != EXPECTED_REPOSITORY:
         raise PolicyDenied("repository is not allowlisted")
+    if incident.get("data_classification", "synthetic-only") != "synthetic-only":
+        raise PolicyDenied("incident data classification is not allowlisted")
+    validate_exact_allowed_paths(incident["allowed_changed_paths"])
     if (
         incident["service"] not in ALLOWED_SERVICES
         or incident["environment"] not in ALLOWED_ENVIRONMENTS
@@ -910,8 +1101,8 @@ def validate_candidate_contract(record: dict[str, Any]) -> None:
         raise PolicyDenied("candidate contract fields are invalid")
     if record["schema_version"] != CANDIDATE_CONTRACT_VERSION:
         raise PolicyDenied("unsupported candidate contract schema")
-    if not isinstance(record["source"], str) or not 1 <= len(record["source"]) <= 100:
-        raise PolicyDenied("candidate source must be a non-empty string")
+    if record["source"] not in CANDIDATE_SOURCES:
+        raise PolicyDenied("candidate source is not an allowed provider source")
     if (
         isinstance(record["attempt"], bool)
         or not isinstance(record["attempt"], int)
@@ -962,6 +1153,12 @@ def tree_digest(root: Path) -> str:
     return digest.hexdigest()
 
 
+def require_original_baseline(repository: Path, expected_digest: str) -> None:
+    """Fail closed if the trusted source changes after the run baseline is fixed."""
+    if not _is_sha256(expected_digest) or tree_digest(repository) != expected_digest:
+        raise PolicyDenied("trusted original baseline changed during the run")
+
+
 def workspace_file_digests(root: Path) -> dict[str, str]:
     """Snapshot regular workspace files for post-apply path reconciliation."""
     validate_deepagents_workspace(root)
@@ -991,6 +1188,157 @@ def verifier_bundle_digest(verifier: Path) -> str:
 
 def _is_sha256(value: Any) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def zero_token_usage(source: str) -> dict[str, Any]:
+    """Return auditable exact-zero usage for a transport-free local producer."""
+    if source not in {"fixture-no-transport", "scripted-no-transport"}:
+        raise ValueError("zero token usage requires a no-transport source")
+    return {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "total_tokens": 0,
+        "cost_usd": 0,
+        "pricing_source": source,
+    }
+
+
+def validate_token_usage(value: Any, *, allow_zero_source: bool = True) -> dict[str, Any]:
+    """Validate exact provider token buckets without inventing unknown cost data."""
+    if not isinstance(value, dict) or set(value) != TOKEN_USAGE_FIELDS:
+        raise PolicyDenied("token usage fields are invalid")
+    token_fields = (
+        "input_tokens",
+        "output_tokens",
+        "reasoning_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "total_tokens",
+    )
+    if any(type(value[field]) is not int or value[field] < 0 for field in token_fields):
+        raise PolicyDenied("token usage buckets must be non-negative integers")
+    if value["total_tokens"] != value["input_tokens"] + value["output_tokens"]:
+        raise PolicyDenied("token usage total does not equal input plus output")
+    if value["reasoning_tokens"] > value["output_tokens"]:
+        raise PolicyDenied("reasoning tokens must be a subset of output tokens")
+    if value["cache_read_tokens"] + value["cache_write_tokens"] > value["input_tokens"]:
+        raise PolicyDenied("cache token details must be a subset of input tokens")
+    cost = value["cost_usd"]
+    pricing_source = value["pricing_source"]
+    if cost is None:
+        if pricing_source is not None:
+            raise PolicyDenied("unknown token cost requires a null pricing source")
+    else:
+        if isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost < 0:
+            raise PolicyDenied("token cost is invalid")
+        if not isinstance(pricing_source, str) or not pricing_source:
+            raise PolicyDenied("known token cost requires a pricing source")
+        if cost == 0 and (
+            not allow_zero_source
+            or pricing_source not in {"fixture-no-transport", "scripted-no-transport"}
+        ):
+            raise PolicyDenied("zero token cost is allowed only without model transport")
+    return dict(value)
+
+
+def aggregate_token_usage(items: list[dict[str, Any]]) -> dict[str, Any]:
+    validated = [validate_token_usage(item) for item in items]
+    totals = {
+        field: sum(item[field] for item in validated)
+        for field in (
+            "input_tokens",
+            "output_tokens",
+            "reasoning_tokens",
+            "cache_read_tokens",
+            "cache_write_tokens",
+            "total_tokens",
+        )
+    }
+    costs = [item["cost_usd"] for item in validated]
+    sources = {item["pricing_source"] for item in validated}
+    if validated and all(cost is not None for cost in costs) and len(sources) == 1:
+        totals["cost_usd"] = round(sum(float(cost) for cost in costs), 12)
+        totals["pricing_source"] = next(iter(sources))
+    elif not validated:
+        totals.update({"cost_usd": None, "pricing_source": None})
+    else:
+        totals.update({"cost_usd": None, "pricing_source": None})
+    return validate_token_usage(totals)
+
+
+def validate_attempt_usage_route(
+    value: Any,
+    *,
+    candidate_source: str,
+    model_transport: str | None = None,
+) -> dict[str, Any]:
+    """Bind exact usage semantics to the candidate route that produced them."""
+    usage = validate_token_usage(value)
+    if candidate_source == "fixture-simulated-deepagents":
+        if usage != zero_token_usage("fixture-no-transport"):
+            raise PolicyDenied("fixture attempt usage is not exact no-transport zero")
+    elif candidate_source == "deepagents-real-model":
+        if model_transport == "scripted-no-transport":
+            if usage != zero_token_usage("scripted-no-transport"):
+                raise PolicyDenied("scripted attempt usage is not exact no-transport zero")
+        elif model_transport == "provider":
+            if usage["total_tokens"] == 0:
+                raise PolicyDenied("provider attempt cannot report exact zero token usage")
+            if usage["cost_usd"] is not None or usage["pricing_source"] is not None:
+                raise PolicyDenied("unpriced provider attempt must retain null cost metadata")
+        else:
+            raise PolicyDenied("Deep Agents attempt model transport is invalid")
+    return usage
+
+
+def candidate_readiness(
+    candidate: dict[str, Any],
+    test_result: dict[str, Any],
+) -> dict[str, Any]:
+    """Create the controller-owned readiness record after deterministic testing."""
+    ready = test_result.get("passed") is True and test_result.get("exit_code") == 0
+    return {
+        "candidate_ready": ready,
+        "test_exit_code": test_result.get("exit_code"),
+        "proposal_paths": list(candidate.get("changed_paths", [])),
+        "candidate_digest": candidate.get("candidate_digest"),
+        "controller_is_authoritative": True,
+    }
+
+
+def validate_candidate_readiness(
+    value: Any,
+    candidate: dict[str, Any],
+    *,
+    require_ready: bool,
+) -> None:
+    expected_fields = {
+        "candidate_ready",
+        "test_exit_code",
+        "proposal_paths",
+        "candidate_digest",
+        "controller_is_authoritative",
+    }
+    if not isinstance(value, dict) or set(value) != expected_fields:
+        raise PolicyDenied("candidate readiness fields are invalid")
+    if value["controller_is_authoritative"] is not True:
+        raise PolicyDenied("candidate readiness authority is invalid")
+    if value["candidate_ready"] not in {True, False} or type(value["candidate_ready"]) is not bool:
+        raise PolicyDenied("candidate readiness flag is invalid")
+    if type(value["test_exit_code"]) is not int:
+        raise PolicyDenied("candidate readiness test exit code is invalid")
+    if value["candidate_digest"] != candidate.get("candidate_digest"):
+        raise PolicyDenied("candidate readiness digest does not match")
+    if value["proposal_paths"] != candidate.get("changed_paths"):
+        raise PolicyDenied("candidate readiness proposal paths do not match host-derived paths")
+    ready = value["candidate_ready"] is True and value["test_exit_code"] == 0
+    if require_ready and not ready:
+        raise PolicyDenied("candidate readiness contract is not ready with a zero test exit")
+    if value["candidate_ready"] is not (value["test_exit_code"] == 0):
+        raise PolicyDenied("candidate readiness state conflicts with the test exit code")
 
 
 def create_workspace(
@@ -1068,24 +1416,185 @@ def scenario_controller_verifier(scenario: dict[str, Any]) -> Path | None:
     return verifier
 
 
+def validate_retry_contract(value: Any) -> dict[str, Any] | None:
+    """Validate a controller-owned deterministic retry contract."""
+    if value is None:
+        return None
+    expected = {"required_attempts", "prior_attempt_failure_stage"}
+    if not isinstance(value, dict) or set(value) != expected:
+        raise PolicyDenied("scenario retry contract fields are invalid")
+    required_attempts = value["required_attempts"]
+    if type(required_attempts) is not int or not 2 <= required_attempts <= MAX_SEMANTIC_ATTEMPTS:
+        raise PolicyDenied("scenario retry contract attempt count is invalid")
+    if value["prior_attempt_failure_stage"] != "controller_verifier":
+        raise PolicyDenied("scenario retry contract failure stage is invalid")
+    return {
+        "required_attempts": required_attempts,
+        "prior_attempt_failure_stage": "controller_verifier",
+    }
+
+
+def scenario_retry_contract(scenario: dict[str, Any]) -> dict[str, Any] | None:
+    """Validate the controller-owned contract for a deterministic retry exercise."""
+    return validate_retry_contract(scenario.get("retry_contract"))
+
+
+def retry_contract_test_issues(
+    contract: dict[str, Any],
+    attempt: int,
+    test_result: Any,
+) -> list[str]:
+    """Check the exact live result expected at one retry-contract attempt."""
+    issues: list[str] = []
+    required_attempts = contract["required_attempts"]
+    if not isinstance(test_result, dict):
+        return [f"retry contract attempt {attempt} test result is invalid"]
+    if attempt < required_attempts:
+        checks = test_result.get("checks")
+        by_stage = (
+            {
+                check.get("stage"): check
+                for check in checks
+                if isinstance(check, dict) and isinstance(check.get("stage"), str)
+            }
+            if isinstance(checks, list)
+            else {}
+        )
+        repository_test = by_stage.get("repository_tests")
+        held_out = by_stage.get(contract["prior_attempt_failure_stage"])
+        if test_result.get("passed") is not False:
+            issues.append(f"retry contract attempt {attempt} unexpectedly passed")
+        if not isinstance(repository_test, dict) or repository_test.get("passed") is not True:
+            issues.append(f"retry contract attempt {attempt} did not pass repository tests")
+        if not isinstance(held_out, dict) or held_out.get("passed") is not False:
+            issues.append(f"retry contract attempt {attempt} did not fail the held-out verifier")
+    elif attempt == required_attempts:
+        if test_result.get("passed") is not True:
+            issues.append("retry contract final required attempt did not pass")
+    else:
+        issues.append("retry contract exceeded its exact required attempt count")
+    return issues
+
+
+def retry_contract_artifact_issues(
+    run_dir: Path,
+    scenario: dict[str, Any],
+    accepted_attempt: int,
+) -> list[str]:
+    """Recheck the trusted retry contract before and after publication."""
+    contract = scenario_retry_contract(scenario)
+    if contract is None:
+        return []
+    issues: list[str] = []
+    if accepted_attempt != contract["required_attempts"]:
+        issues.append("retry contract required-attempt count was not satisfied")
+    for attempt in range(1, min(accepted_attempt, contract["required_attempts"]) + 1):
+        path = run_dir / f"attempt-{attempt}-result.json"
+        try:
+            result = read_json(path)
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            issues.append(f"retry contract attempt {attempt} result is missing")
+            continue
+        issues.extend(retry_contract_test_issues(contract, attempt, result.get("test")))
+    return issues
+
+
+def reverify_retained_retry_patches(
+    run_dir: Path,
+    control: dict[str, Any],
+    scenario: dict[str, Any],
+) -> list[str]:
+    """Re-run every retained retry candidate in the isolated trusted test boundary."""
+    contract = scenario_retry_contract(scenario)
+    if contract is None:
+        return []
+    issues: list[str] = []
+    attempts = control.get("attempts")
+    run_id = control.get("run_id")
+    if type(attempts) is not int or not isinstance(run_id, str):
+        return ["retained retry re-verification state is invalid"]
+    repository = scenario_repository(scenario)
+    for attempt in range(1, attempts + 1):
+        candidate_path = run_dir / f"attempt-{attempt}-candidate.json"
+        result_path = run_dir / f"attempt-{attempt}-result.json"
+        try:
+            candidate = read_json(candidate_path)
+            retained_result = read_json(result_path)
+            source = candidate["source"]
+            patch_path = run_dir / (
+                f"attempt-{attempt}-deepagents.patch"
+                if source == "deepagents-real-model"
+                else f"attempt-{attempt}-fixture.patch"
+            )
+            patch_sha256 = hashlib.sha256(patch_path.read_bytes()).hexdigest()
+        except (KeyError, OSError, UnicodeError, json.JSONDecodeError, TypeError):
+            issues.append(f"retry contract attempt {attempt} cannot be re-verified")
+            continue
+        try:
+            with tempfile.TemporaryDirectory(prefix="daiw-retry-reverify-") as temporary:
+                verification_run = Path(temporary) / run_id
+                verification_run.mkdir()
+                workspace = create_workspace(
+                    verification_run,
+                    f"attempt-{attempt}",
+                    repository,
+                )
+                applied = apply_candidate(workspace, patch_path, time.monotonic() + 120)
+                if applied["candidate_digest"] != candidate.get("candidate_digest"):
+                    issues.append(f"retry contract attempt {attempt} re-verified digest differs")
+                    continue
+                observed = scenario_test(
+                    verification_run,
+                    workspace,
+                    scenario,
+                    compose_project_name(run_id, attempt),
+                    time.monotonic() + 120,
+                    with_docker=False,
+                    run_id=run_id,
+                    attempt=attempt,
+                    patch_sha256=patch_sha256,
+                )
+        except (OSError, PolicyDenied, FlowError, subprocess.TimeoutExpired) as exc:
+            issues.append(
+                f"retry contract attempt {attempt} could not be re-run: {type(exc).__name__}"
+            )
+            continue
+        issues.extend(retry_contract_test_issues(contract, attempt, observed))
+        retained_test = retained_result.get("test") if isinstance(retained_result, dict) else None
+        retained_checks = (
+            {
+                check.get("stage"): check
+                for check in retained_test.get("checks", [])
+                if isinstance(check, dict) and isinstance(check.get("stage"), str)
+            }
+            if isinstance(retained_test, dict)
+            else {}
+        )
+        observed_checks = {
+            check.get("stage"): check
+            for check in observed.get("checks", [])
+            if isinstance(check, dict) and isinstance(check.get("stage"), str)
+        }
+        for stage in ("repository_tests", "controller_verifier"):
+            retained_check = retained_checks.get(stage)
+            observed_check = observed_checks.get(stage)
+            if (
+                not isinstance(retained_check, dict)
+                or not isinstance(observed_check, dict)
+                or retained_check.get("passed") is not observed_check.get("passed")
+                or retained_check.get("exit_code") != observed_check.get("exit_code")
+            ):
+                issues.append(
+                    f"retry contract attempt {attempt} retained {stage} differs from re-run"
+                )
+    return issues
+
+
 def validate_scenario_candidate_paths(
     scenario: dict[str, Any],
     changed_paths: list[str],
 ) -> None:
-    allowed = scenario.get("allowed_changed_paths")
-    if (
-        not isinstance(allowed, list)
-        or not allowed
-        or any(not isinstance(path, str) or not path for path in allowed)
-        or allowed != sorted(set(allowed))
-    ):
-        raise PolicyDenied("scenario exact changed-path policy is missing or invalid")
-    for path in allowed:
-        candidate = Path(path)
-        if candidate.is_absolute() or ".." in candidate.parts:
-            raise PolicyDenied("scenario exact changed-path policy is unsafe")
-        if not path.startswith(ALLOWED_PATCH_PREFIXES):
-            raise PolicyDenied("scenario exact changed-path policy exceeds workflow policy")
+    allowed = validate_exact_allowed_paths(scenario.get("allowed_changed_paths"))
     unexpected = sorted(set(changed_paths) - set(allowed))
     if unexpected:
         raise PolicyDenied(
@@ -1163,6 +1672,11 @@ class FixtureCandidateProvider:
 
     def has_candidate(self, attempt: int) -> bool:
         return self._patch_for_attempt(attempt) is not None
+
+    def usage_for_attempt(self, attempt: int) -> dict[str, Any]:
+        if self._patch_for_attempt(attempt) is None:
+            raise FlowError(f"fixture provider has no usage for attempt {attempt}")
+        return zero_token_usage("fixture-no-transport")
 
     def create_candidate(
         self,
@@ -1451,9 +1965,16 @@ class DeepAgentsCandidateProvider:
         self.runtime_python = self.runtime_executable if sdk_language == "python" else None
         self.max_turns = max_turns
         self.scripted_smoke = scripted_smoke
+        self._attempt_usage: dict[int, dict[str, Any]] = {}
 
     def has_candidate(self, attempt: int) -> bool:
         return 1 <= attempt <= MAX_SEMANTIC_ATTEMPTS
+
+    def usage_for_attempt(self, attempt: int) -> dict[str, Any]:
+        try:
+            return dict(self._attempt_usage[attempt])
+        except KeyError as exc:
+            raise FlowError(f"Deep Agents usage is missing for attempt {attempt}") from exc
 
     def create_candidate(
         self,
@@ -1532,6 +2053,7 @@ class DeepAgentsCandidateProvider:
             "schema_version": 1,
             "kind": "deepagents-candidate-execution",
             "attempt": attempt,
+            "session_id": packet.get("session_id"),
             "invocation_id": invocation_id,
             "provider": self.provider,
             "model": self.model,
@@ -1550,6 +2072,7 @@ class DeepAgentsCandidateProvider:
             "scripted_smoke": self.scripted_smoke,
             "model_transport": "scripted-no-transport" if self.scripted_smoke else "provider",
             "fresh_session": True,
+            "baseline_digest": packet.get("baseline_digest"),
             "controller_is_sole_acceptor": True,
             "outcome": "RUNNING",
         }
@@ -1615,8 +2138,24 @@ class DeepAgentsCandidateProvider:
                 or not 0 <= worker_result["final_response_bytes"] <= 32 * 1024
                 or not isinstance(worker_result["final_response_sha256"], str)
                 or re.fullmatch(r"[0-9a-f]{64}", worker_result["final_response_sha256"]) is None
+                or worker_result["candidate_ready"] is not True
+                or type(worker_result["test_exit_code"]) is not int
+                or worker_result["test_exit_code"] != 0
+                or not isinstance(worker_result["proposal_paths"], list)
+                or not worker_result["proposal_paths"]
+                or worker_result["proposal_paths"] != sorted(set(worker_result["proposal_paths"]))
+                or any(
+                    not isinstance(path, str) or path not in packet["policy"]["allowed_paths"]
+                    for path in worker_result["proposal_paths"]
+                )
             ):
                 raise PolicyDenied("Deep Agents worker result did not satisfy the runtime contract")
+            usage = validate_attempt_usage_route(
+                worker_result["usage"],
+                candidate_source=self.source,
+                model_transport=execution["model_transport"],
+            )
+            self._attempt_usage[attempt] = usage
 
             validate_deepagents_workspace(sandbox_workspace)
             removed_backups = remove_identical_editor_backups(
@@ -1629,6 +2168,10 @@ class DeepAgentsCandidateProvider:
             validate_deepagents_patch_bytes(patch_payload)
             patch_path.write_bytes(patch_payload)
             applied = apply_candidate(workspace, patch_path, deadline)
+            if worker_result["proposal_paths"] != applied["changed_paths"]:
+                raise PolicyDenied(
+                    "Deep Agents proposal paths do not match the host-derived patch paths"
+                )
             record = {
                 "schema_version": CANDIDATE_CONTRACT_VERSION,
                 "source": self.source,
@@ -2050,6 +2593,7 @@ def unit_test(
         phase=f"{phase}-unit",
     )
     return {
+        "stage": "repository_tests",
         "command": DEEPAGENTS_REQUIRED_TEST,
         "exit_code": result.returncode,
         "passed": result.returncode == 0,
@@ -2080,6 +2624,7 @@ def controller_test(
         raise PolicyDenied("verifier input digest is invalid")
     if verifier is None:
         return {
+            "stage": "controller_verifier",
             "command": "controller-owned verifier",
             "exit_code": 1,
             "process_exit_code": None,
@@ -2135,6 +2680,7 @@ def controller_test(
         else None
     )
     return {
+        "stage": "controller_verifier",
         "command": f"python {verifier.relative_to(PACKAGE_ROOT)} --repository <workspace>",
         "exit_code": (
             result.returncode if result.returncode != 0 else (0 if trusted_completed else 1)
@@ -2357,6 +2903,27 @@ def compose_context(
     else:
         raise PolicyDenied("scenario Compose environment is unsupported")
     return compose_file, service, environment
+
+
+def validate_docker_scenario_contract(scenario: dict[str, Any]) -> None:
+    """Fail before artifacts or model calls when an opt-in stack is not usable."""
+    repository = scenario_repository(scenario)
+    compose_file, service, environment = compose_context(
+        scenario,
+        repository,
+        "daiw-contract-preflight",
+    )
+    if not shutil.which("docker"):
+        raise PolicyDenied("--with-docker requires an available Docker command")
+    result = command(
+        ["docker", "compose", "-f", str(compose_file), "config", "--services"],
+        cwd=PACKAGE_ROOT,
+        timeout=30,
+        extra_env=environment,
+    )
+    services = {line.strip() for line in result.stdout.splitlines() if line.strip()}
+    if result.returncode != 0 or service not in services:
+        raise PolicyDenied("--with-docker scenario has no valid Compose service-stack contract")
 
 
 def compose_test(
@@ -2625,6 +3192,162 @@ def candidate_patch_artifact_issues(
     return issues
 
 
+def recompute_retained_candidate_digest(
+    repository: Path,
+    patch_path: Path,
+) -> str:
+    """Apply a retained patch to a fresh trusted baseline and hash the result."""
+    with tempfile.TemporaryDirectory(prefix="daiw-retained-digest-") as temporary:
+        workspace = create_workspace(Path(temporary), "candidate", repository)
+        applied = apply_candidate(workspace, patch_path, time.monotonic() + 30)
+        return str(applied["candidate_digest"])
+
+
+def cleanup_evidence_issues(
+    run_dir: Path,
+    value: Any,
+    *,
+    label: str,
+    closeout_record: bool = False,
+) -> list[str]:
+    """Validate the complete cleanup postcondition, not its summary flag alone."""
+    issues: list[str] = []
+    expected_fields = {
+        "cleanup_complete",
+        "workspace_cleanup",
+        "compose_cleanup",
+        "candidate_container_cleanup",
+        "deepagents_cleanup_complete",
+    }
+    if closeout_record:
+        expected_fields |= {"at", "retained"}
+        if isinstance(value, dict) and "draft_delivery_absent" in value:
+            expected_fields.add("draft_delivery_absent")
+    if not isinstance(value, dict) or set(value) != expected_fields:
+        return [f"{label} cleanup evidence fields are invalid"]
+    if closeout_record and "draft_delivery_absent" in value:
+        if value.get("draft_delivery_absent") is not True:
+            issues.append(f"{label} draft-delivery cleanup state is invalid")
+    workspace = value.get("workspace_cleanup")
+    if (
+        not isinstance(workspace, dict)
+        or set(workspace) != {"complete", "removed", "failures"}
+        or workspace.get("complete") is not True
+        or workspace.get("failures") != []
+        or not isinstance(workspace.get("removed"), list)
+        or any(not isinstance(item, str) for item in workspace.get("removed", []))
+        or workspace.get("removed") != sorted(set(workspace.get("removed", [])))
+    ):
+        issues.append(f"{label} workspace cleanup is invalid")
+
+    candidate_cleanup = value.get("candidate_container_cleanup")
+    candidate_results = (
+        candidate_cleanup.get("results") if isinstance(candidate_cleanup, dict) else None
+    )
+    if (
+        not isinstance(candidate_cleanup, dict)
+        or set(candidate_cleanup) != {"complete", "results"}
+        or candidate_cleanup.get("complete") is not True
+        or not isinstance(candidate_results, list)
+    ):
+        issues.append(f"{label} candidate-container cleanup is invalid")
+        candidate_results = []
+    observed_phases: list[str] = []
+    for result in candidate_results:
+        if (
+            not isinstance(result, dict)
+            or set(result) != {"phase", "complete", "removed", "container_id"}
+            or result.get("phase") not in CANDIDATE_CONTAINER_PHASES
+            or result.get("complete") is not True
+            or type(result.get("removed")) is not bool
+            or (
+                result.get("container_id") is not None
+                and (
+                    not isinstance(result.get("container_id"), str)
+                    or re.fullmatch(r"[0-9a-f]{12}", result["container_id"]) is None
+                )
+            )
+        ):
+            issues.append(f"{label} candidate-container cleanup result is invalid")
+            continue
+        observed_phases.append(result["phase"])
+    expected_phases: list[str] = []
+    for intent_path in run_dir.glob("attempt-*-candidate-container-intent.json"):
+        match = re.fullmatch(
+            r"attempt-[1-5]-(attempt-unit|attempt-verifier|independent-unit|"
+            r"independent-verifier)-candidate-container-intent\.json",
+            intent_path.name,
+        )
+        if match is not None:
+            expected_phases.append(match.group(1))
+    if sorted(observed_phases) != sorted(expected_phases):
+        issues.append(f"{label} candidate-container cleanup coverage is incomplete")
+
+    compose_cleanup = value.get("compose_cleanup")
+    if not isinstance(compose_cleanup, list):
+        issues.append(f"{label} Compose cleanup is invalid")
+        compose_cleanup = []
+
+    def valid_compose_inventory(inventory: Any, *, require_empty: bool) -> bool:
+        if (
+            not isinstance(inventory, dict)
+            or set(inventory) != {"verified", "failures", "resources", "resource_count"}
+            or inventory.get("verified") is not True
+            or inventory.get("failures") != []
+            or type(inventory.get("resource_count")) is not int
+            or inventory["resource_count"] < 0
+        ):
+            return False
+        resources = inventory.get("resources")
+        if not isinstance(resources, dict) or set(resources) != {
+            "containers",
+            "networks",
+            "volumes",
+        }:
+            return False
+        if any(not isinstance(items, list) for items in resources.values()):
+            return False
+        observed_count = sum(len(items) for items in resources.values())
+        return observed_count == inventory["resource_count"] and (
+            not require_empty or observed_count == 0
+        )
+
+    for result in compose_cleanup:
+        before = result.get("resources_before") if isinstance(result, dict) else None
+        after = result.get("resources_after") if isinstance(result, dict) else None
+        removed = result.get("removed") if isinstance(result, dict) else None
+        if (
+            not isinstance(result, dict)
+            or set(result)
+            != {
+                "project",
+                "compose_file",
+                "exit_code",
+                "complete",
+                "ownership_verified",
+                "removed",
+                "resources_before",
+                "resources_after",
+                "output",
+            }
+            or result.get("exit_code") != 0
+            or result.get("complete") is not True
+            or result.get("ownership_verified") is not True
+            or type(removed) is not bool
+            or not valid_compose_inventory(before, require_empty=False)
+            or not valid_compose_inventory(after, require_empty=True)
+            or removed is not (before.get("resource_count") > 0)
+        ):
+            issues.append(f"{label} Compose cleanup result is invalid")
+    if len(compose_cleanup) != len(list(run_dir.glob("attempt-*-compose-intent.json"))):
+        issues.append(f"{label} Compose cleanup coverage is incomplete")
+    if value.get("deepagents_cleanup_complete") is not True:
+        issues.append(f"{label} Deep Agents cleanup is incomplete")
+    if value.get("cleanup_complete") is not True or issues:
+        issues.append(f"{label} aggregate cleanup postcondition is incomplete")
+    return issues
+
+
 def delivery_eligibility_issues(
     run_dir: Path,
     control: dict[str, Any],
@@ -2634,9 +3357,33 @@ def delivery_eligibility_issues(
     scenario: dict[str, Any],
 ) -> tuple[list[str], list[dict[str, Any]]]:
     issues: list[str] = []
+    issues.extend(verify_retained_attempt_chain(run_dir, control))
+    try:
+        validate_candidate_readiness(
+            candidate_readiness(candidate, test_result),
+            candidate,
+            require_ready=True,
+        )
+    except PolicyDenied:
+        issues.append("delivery candidate readiness contract is invalid")
     attempt = control.get("attempts")
     if isinstance(attempt, int):
+        issues.extend(retry_contract_artifact_issues(run_dir, scenario, attempt))
         issues.extend(candidate_patch_artifact_issues(run_dir, candidate, attempt))
+        retained_digests: list[str] = []
+        for path in sorted(run_dir.glob("attempt-*-candidate.json")):
+            try:
+                retained = read_json(path)
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                issues.append("delivery retry candidate chain is malformed")
+                continue
+            digest = retained.get("candidate_digest") if isinstance(retained, dict) else None
+            if not _is_sha256(digest):
+                issues.append("delivery retry candidate digest is invalid")
+            else:
+                retained_digests.append(digest)
+        if len(retained_digests) != len(set(retained_digests)):
+            issues.append("delivery retry candidate digests are not distinct")
     else:
         issues.append("delivery candidate attempt is invalid")
     verifier = scenario_controller_verifier(scenario)
@@ -2681,6 +3428,18 @@ def delivery_eligibility_issues(
         issues.append("delivery candidate was not independently verified")
     if control.get("pre_delivery_cleanup_complete") is not True:
         issues.append("delivery cleanup prerequisite is incomplete")
+    try:
+        pre_delivery_cleanup = read_json(run_dir / "pre-delivery-cleanup.json")
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        issues.append("delivery cleanup evidence is missing")
+    else:
+        issues.extend(
+            cleanup_evidence_issues(
+                run_dir,
+                pre_delivery_cleanup,
+                label="pre-delivery",
+            )
+        )
     receipts = [
         receipt for receipt in (attempt_receipt, independent_receipt) if receipt is not None
     ]
@@ -2705,6 +3464,12 @@ def mock_publish(
     )
     if issues:
         raise PolicyDenied("draft delivery is ineligible: " + "; ".join(issues))
+    finalize_artifact_manifest(run_dir)
+    manifest_issues = verify_artifact_manifest(run_dir)
+    if manifest_issues:
+        raise PolicyDenied(
+            "draft delivery artifact manifest is ineligible: " + "; ".join(manifest_issues)
+        )
     payload = {
         "kind": "mock_github_delivery",
         "repository": control["repository"],
@@ -2738,6 +3503,264 @@ def mock_notify(run_dir: Path, control: dict[str, Any]) -> None:
         ),
     }
     write_json(target, redact(payload))
+
+
+def _allowed_retained_artifact(relative: str) -> bool:
+    fixed = {
+        "control.json",
+        "events.jsonl",
+        "evidence.json",
+        "verification.json",
+        "pre-delivery-cleanup.json",
+        "mock-github.json",
+        "mock-slack.json",
+        "closeout.json",
+    }
+    patterns = (
+        r"attempt-[1-5]-(?:candidate|result|request)\.json",
+        r"attempt-[1-5]-feedback\.json",
+        r"attempt-[1-5]-verification\.json",
+        r"attempt-[1-5]-(?:fixture|deepagents)\.patch",
+        r"attempt-[1-5]-deepagents-(?:request|execution)\.json",
+        r"attempt-[1-5]-compose-intent\.json",
+        r"attempt-[1-5]-(?:attempt-unit|attempt-verifier|independent-unit|independent-verifier)-candidate-container-intent\.json",
+        r"attempt-[1-5]-(?:attempt-unit|attempt-verifier|independent-unit|independent-verifier)-candidate-container\.cid",
+    )
+    return relative in fixed or any(re.fullmatch(pattern, relative) for pattern in patterns)
+
+
+def sanitize_retained_artifacts(run_dir: Path) -> list[str]:
+    """Assert host paths were redacted before retention and hashing."""
+    roots = {
+        str(PACKAGE_ROOT.absolute()),
+        str(PACKAGE_ROOT.resolve()),
+        str(Path.home().absolute()),
+        str(Path.home().resolve()),
+        str(run_dir.absolute()),
+        str(run_dir.resolve()),
+        str(run_dir.parent.absolute()),
+        str(run_dir.parent.resolve()),
+    }
+    forbidden = [root for root in sorted(roots, key=len, reverse=True) if root != "/"]
+    for path in sorted(run_dir.rglob("*")):
+        if not path.is_file() or path.name == ARTIFACT_MANIFEST_NAME:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeError as exc:
+            raise PolicyDenied("retained non-patch artifact is not UTF-8") from exc
+        if any(root in text for root in forbidden):
+            raise PolicyDenied(
+                f"local absolute path reached retained artifact: {path.relative_to(run_dir)}"
+            )
+    return []
+
+
+def retained_internal_digests(run_dir: Path) -> dict[str, Any]:
+    """Compute cross-artifact digest links recorded by the unsigned manifest."""
+    control = read_json(run_dir / "control.json")
+    candidates: dict[str, Any] = {}
+    for path in sorted(run_dir.glob("attempt-*-candidate.json")):
+        candidate = read_json(path)
+        candidates[path.name] = {
+            "candidate_digest": candidate.get("candidate_digest"),
+            "patch_sha256": candidate.get("patch_sha256"),
+        }
+    verification_path = run_dir / "verification.json"
+    verification_digest = None
+    if verification_path.is_file():
+        verification_digest = read_json(verification_path).get("candidate_digest")
+    return {
+        "workflow_policy_sha256": WORKFLOW_POLICY_SHA256,
+        "control_candidate_digest": control.get("candidate_digest"),
+        "verification_candidate_digest": verification_digest,
+        "candidate_records": candidates,
+    }
+
+
+def finalize_artifact_manifest(run_dir: Path) -> dict[str, Any]:
+    """Sanitize then hash the exact allowlisted retained artifact set."""
+    sanitized = sanitize_retained_artifacts(run_dir)
+    files: dict[str, dict[str, Any]] = {}
+    for path in sorted(run_dir.rglob("*")):
+        if not path.is_file() or path.name == ARTIFACT_MANIFEST_NAME:
+            continue
+        relative = path.relative_to(run_dir).as_posix()
+        if not _allowed_retained_artifact(relative):
+            # Keep the manifest itself allowlisted. Verification will report the
+            # extra retained path without making closeout mask the run outcome.
+            continue
+        payload = path.read_bytes()
+        files[relative] = {
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "bytes": len(payload),
+        }
+    manifest = {
+        "schema_version": ARTIFACT_MANIFEST_VERSION,
+        "algorithm": "sha256",
+        "sanitized_before_hashing": True,
+        "sanitized_artifacts": sanitized,
+        "signing": {"status": "deferred"},
+        "files": files,
+        "internal_digests": retained_internal_digests(run_dir),
+    }
+    write_json(run_dir / ARTIFACT_MANIFEST_NAME, manifest)
+    return manifest
+
+
+def retained_artifact_inventory_issues(run_dir: Path, paths: set[str]) -> list[str]:
+    """Bind attempt-numbered artifacts and route-specific evidence to control state."""
+    issues: list[str] = []
+    try:
+        control = read_json(run_dir / "control.json")
+    except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
+        return ["retained artifact inventory lacks valid control state"]
+    attempts = control.get("attempts")
+    if type(attempts) is not int or not 0 <= attempts <= MAX_SEMANTIC_ATTEMPTS:
+        return ["retained artifact inventory has invalid attempt state"]
+    for relative in sorted(paths):
+        match = re.fullmatch(r"attempt-(\d+)-.+", relative)
+        if match is not None and int(match.group(1)) > attempts:
+            issues.append(f"retained artifact attempt exceeds control state: {relative}")
+
+    complete_chain = (
+        control.get("outcome") == "SUCCEEDED"
+        or control.get("failure_reason") == "semantic attempts exhausted or no candidate remained"
+    )
+    for attempt in range(1, attempts + 1):
+        stem = f"attempt-{attempt}"
+        candidate_path = run_dir / f"{stem}-candidate.json"
+        if complete_chain:
+            for required in (
+                f"{stem}-request.json",
+                f"{stem}-candidate.json",
+                f"{stem}-result.json",
+            ):
+                if required not in paths:
+                    issues.append(f"retained artifact inventory is missing {required}")
+        if not candidate_path.is_file():
+            continue
+        try:
+            candidate = read_json(candidate_path)
+        except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
+            continue
+        source = candidate.get("source") if isinstance(candidate, dict) else None
+        if source not in CANDIDATE_SOURCES:
+            issues.append(f"retained artifact inventory has invalid source at attempt {attempt}")
+            continue
+        expected_patch = (
+            f"{stem}-deepagents.patch"
+            if source == "deepagents-real-model"
+            else f"{stem}-fixture.patch"
+        )
+        other_patch = (
+            f"{stem}-fixture.patch"
+            if source == "deepagents-real-model"
+            else f"{stem}-deepagents.patch"
+        )
+        if expected_patch not in paths:
+            issues.append(f"retained artifact inventory is missing {expected_patch}")
+        if other_patch in paths:
+            issues.append(f"retained artifact inventory has route-conflicting {other_patch}")
+        deep_files = {
+            f"{stem}-deepagents-request.json",
+            f"{stem}-deepagents-execution.json",
+        }
+        if source == "deepagents-real-model":
+            for required in sorted(deep_files):
+                if required not in paths:
+                    issues.append(f"retained artifact inventory is missing {required}")
+        else:
+            for forbidden in sorted(deep_files & paths):
+                issues.append(f"retained artifact inventory has fixture-incompatible {forbidden}")
+    return issues
+
+
+def verify_artifact_manifest(run_dir: Path) -> list[str]:
+    issues: list[str] = []
+    path = run_dir / ARTIFACT_MANIFEST_NAME
+    if not path.is_file() or path.is_symlink():
+        return ["missing or irregular final artifact manifest"]
+    try:
+        manifest = read_json(path)
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return ["final artifact manifest is malformed"]
+    expected_fields = {
+        "schema_version",
+        "algorithm",
+        "sanitized_before_hashing",
+        "sanitized_artifacts",
+        "signing",
+        "files",
+        "internal_digests",
+    }
+    if not isinstance(manifest, dict) or set(manifest) != expected_fields:
+        return ["final artifact manifest fields are invalid"]
+    if (
+        manifest.get("schema_version") != ARTIFACT_MANIFEST_VERSION
+        or manifest.get("algorithm") != "sha256"
+        or manifest.get("sanitized_before_hashing") is not True
+        or manifest.get("signing") != {"status": "deferred"}
+    ):
+        issues.append("final artifact manifest metadata is invalid")
+    sanitized = manifest.get("sanitized_artifacts")
+    if (
+        not isinstance(sanitized, list)
+        or any(not isinstance(item, str) for item in sanitized)
+        or sanitized != sorted(set(sanitized))
+        or sanitized
+    ):
+        issues.append("final artifact manifest sanitized artifacts are invalid")
+    files = manifest.get("files")
+    if not isinstance(files, dict):
+        return sorted(set(issues + ["final artifact manifest file map is invalid"]))
+    actual_paths = {
+        item.relative_to(run_dir).as_posix()
+        for item in run_dir.rglob("*")
+        if item.is_file() and item.name != ARTIFACT_MANIFEST_NAME
+    }
+    manifest_paths = set(files)
+    if actual_paths != manifest_paths:
+        issues.append("final artifact manifest has missing or extra files")
+    issues.extend(retained_artifact_inventory_issues(run_dir, actual_paths))
+    for relative in sorted(actual_paths | manifest_paths):
+        if not _allowed_retained_artifact(relative):
+            issues.append(f"retained artifact is outside the allowlist: {relative}")
+        item = run_dir / relative
+        record = files.get(relative)
+        if not item.is_file() or not isinstance(record, dict) or set(record) != {"sha256", "bytes"}:
+            issues.append(f"final artifact manifest entry is invalid: {relative}")
+            continue
+        payload = item.read_bytes()
+        if (
+            record.get("bytes") != len(payload)
+            or record.get("sha256") != hashlib.sha256(payload).hexdigest()
+        ):
+            issues.append(f"retained artifact digest mismatch: {relative}")
+    try:
+        if manifest.get("internal_digests") != retained_internal_digests(run_dir):
+            issues.append("final artifact manifest internal digests do not match")
+    except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
+        issues.append("final artifact manifest internal digests are unverifiable")
+    forbidden_roots = {
+        str(PACKAGE_ROOT.absolute()),
+        str(PACKAGE_ROOT.resolve()),
+        str(Path.home().absolute()),
+        str(Path.home().resolve()),
+        str(run_dir.absolute()),
+        str(run_dir.resolve()),
+        str(run_dir.parent.absolute()),
+        str(run_dir.parent.resolve()),
+    }
+    for artifact in sorted(run_dir.rglob("*")):
+        if not artifact.is_file():
+            continue
+        text = artifact.read_text(encoding="utf-8", errors="replace")
+        if any(root != "/" and root in text for root in forbidden_roots):
+            issues.append(
+                f"local absolute path retained in {artifact.relative_to(run_dir).as_posix()}"
+            )
+    return sorted(set(issues))
 
 
 def remove_workspaces(run_dir: Path) -> dict[str, Any]:
@@ -2901,6 +3924,7 @@ def run_flow(
     scenario_name: str,
     *,
     with_docker: bool = False,
+    independent_diagnosis: bool = False,
     budget_seconds: float = MAX_REMEDIATION_SECONDS,
     max_attempts: int = MAX_SEMANTIC_ATTEMPTS,
     artifact_root: Path = ARTIFACTS,
@@ -2920,6 +3944,14 @@ def run_flow(
     diagnosis = scenario_diagnosis(scenario)
     execution_plan = scenario_execution_plan(scenario)
     verifier = scenario_controller_verifier(scenario)
+    retry_contract = scenario_retry_contract(scenario)
+    analysis_mode = "independent-diagnosis" if independent_diagnosis else "planned"
+    if independent_diagnosis and (diagnosis is not None or execution_plan is not None):
+        raise PolicyDenied(
+            "independent-diagnosis mode forbids supplied diagnosis or execution plan"
+        )
+    if with_docker:
+        validate_docker_scenario_contract(scenario)
     provider = candidate_provider
     if provider is None:
         provider = FixtureCandidateProvider(
@@ -2927,12 +3959,14 @@ def run_flow(
             repeat_last_patch=scenario["repeat_last_patch"],
         )
     provider_source = getattr(provider, "source", None)
-    if not isinstance(provider_source, str) or not provider_source:
-        raise ValueError("candidate provider source must be a non-empty string")
+    if provider_source not in CANDIDATE_SOURCES:
+        raise ValueError("candidate provider source is not allowlisted")
     run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex}"
     run_dir = artifact_root / run_id
     run_dir.mkdir(parents=True)
     deadline = time.monotonic() + budget_seconds
+    baseline_digest = tree_digest(repository)
+    aggregate_usage = aggregate_token_usage([])
     control: dict[str, Any] = {
         "schema_version": 1,
         "run_id": run_id,
@@ -2954,6 +3988,10 @@ def run_flow(
         "cleanup_complete": False,
         "pre_delivery_cleanup_complete": False,
         "candidate_source": provider_source,
+        "analysis_mode": analysis_mode,
+        "baseline_digest": baseline_digest,
+        "retry_contract": retry_contract,
+        "usage": aggregate_usage,
     }
     write_json(run_dir / "control.json", control)
     append_event(run_dir, "RECEIVED", scenario=scenario_name)
@@ -2986,10 +4024,13 @@ def run_flow(
         accepted_test_result: dict[str, Any] | None = None
         accepted_verification: dict[str, Any] | None = None
         controller_feedback: list[dict[str, Any]] = []
+        candidate_digests: list[str] = []
+        session_ids: set[str] = set()
         for attempt in range(1, max_attempts + 1):
             remaining_seconds(deadline)
             if not provider.has_candidate(attempt):
                 break
+            require_original_baseline(repository, baseline_digest)
             control["attempts"] = attempt
             control["state"] = "PATCHING"
             write_json(run_dir / "control.json", control)
@@ -3000,6 +4041,12 @@ def run_flow(
                 f"attempt-{attempt}",
                 repository,
             )
+            if tree_digest(workspace) != baseline_digest:
+                raise PolicyDenied("attempt workspace does not match the original baseline")
+            session_id = uuid.uuid4().hex
+            if session_id in session_ids:
+                raise PolicyDenied("retry session ID was reused")
+            session_ids.add(session_id)
             candidate_packet = build_deepagents_request(
                 run_id=run_id,
                 attempt=attempt,
@@ -3007,15 +4054,25 @@ def run_flow(
                 evidence=evidence,
                 feedback=controller_feedback,
                 deadline=deadline,
+                exact_allowed_paths=validate_exact_allowed_paths(
+                    scenario.get("allowed_changed_paths")
+                ),
+                baseline_digest=baseline_digest,
+                session_id=session_id,
+                retry_contract=retry_contract,
+                analysis_mode=analysis_mode,
                 diagnosis=diagnosis,
                 execution_plan=execution_plan,
+                retained_root=run_dir,
             )
+            write_json(run_dir / f"attempt-{attempt}-request.json", candidate_packet)
             provided_candidate = provider.create_candidate(
                 attempt=attempt,
                 workspace=workspace,
                 deadline=deadline,
                 request={"artifact_dir": run_dir, "packet": candidate_packet},
             )
+            require_original_baseline(repository, baseline_digest)
             if not isinstance(provided_candidate, Candidate):
                 raise PolicyDenied("candidate provider returned an unsupported object")
             provided_candidate = retain_candidate_patch(run_dir, provided_candidate)
@@ -3026,6 +4083,9 @@ def run_flow(
                 raise PolicyDenied("candidate source does not match its provider")
             if candidate["attempt"] != attempt:
                 raise PolicyDenied("candidate attempt does not match controller state")
+            if candidate["candidate_digest"] in candidate_digests:
+                raise PolicyDenied("retry candidate digest was reused")
+            candidate_digests.append(candidate["candidate_digest"])
             write_json(run_dir / f"attempt-{attempt}-candidate.json", candidate)
             control["state"] = "TESTING"
             write_json(run_dir / "control.json", control)
@@ -3070,12 +4130,34 @@ def run_flow(
                 compose_records[-1]["cleanup"] = compose_result
                 if compose_result["exit_code"] != 0:
                     raise FlowError("disposable service cleanup did not complete")
+            attempt_usage = validate_attempt_usage_route(
+                provider.usage_for_attempt(attempt),
+                candidate_source=provider_source,
+                model_transport=(
+                    "scripted-no-transport"
+                    if isinstance(provider, DeepAgentsCandidateProvider) and provider.scripted_smoke
+                    else ("provider" if isinstance(provider, DeepAgentsCandidateProvider) else None)
+                ),
+            )
             result_packet = {
                 "run_id": run_id,
                 "attempt": attempt,
                 "candidate_digest": candidate["candidate_digest"],
                 "test": test_result,
+                "readiness": candidate_readiness(candidate, test_result),
+                "usage": attempt_usage,
             }
+            validate_candidate_readiness(
+                result_packet["readiness"],
+                candidate,
+                require_ready=test_result["passed"],
+            )
+            aggregate_usage = aggregate_token_usage(
+                [read_json(path)["usage"] for path in sorted(run_dir.glob("attempt-*-result.json"))]
+                + [result_packet["usage"]]
+            )
+            control["usage"] = aggregate_usage
+            write_json(run_dir / "control.json", control)
             write_json(run_dir / f"attempt-{attempt}-result.json", result_packet)
             append_event(
                 run_dir,
@@ -3085,7 +4167,18 @@ def run_flow(
                 candidate_digest=candidate["candidate_digest"],
             )
 
+            retry_issues = (
+                retry_contract_test_issues(retry_contract, attempt, test_result)
+                if retry_contract is not None
+                else []
+            )
+            if retry_issues and (
+                attempt < retry_contract["required_attempts"] or test_result["passed"]
+            ):
+                raise PolicyDenied("trusted retry contract failed: " + "; ".join(retry_issues))
+
             if test_result["passed"]:
+                require_original_baseline(repository, baseline_digest)
                 verification = independent_verify(
                     run_dir,
                     provided_candidate.patch_path,
@@ -3096,8 +4189,13 @@ def run_flow(
                     repository=repository,
                     verifier=verifier,
                 )
-                write_json(run_dir / "verification.json", verification)
+                write_json(
+                    run_dir / f"attempt-{attempt}-verification.json",
+                    verification,
+                )
                 if verification["accepted"]:
+                    require_original_baseline(repository, baseline_digest)
+                    write_json(run_dir / "verification.json", verification)
                     control["candidate_digest"] = candidate["candidate_digest"]
                     pre_delivery_cleanup = cleanup_resources(run_dir, compose_records)
                     write_json(
@@ -3127,33 +4225,32 @@ def run_flow(
                     accepted_verification = verification
                     break
                 controller_feedback.append(
-                    {
-                        "attempt": attempt,
-                        "stage": "independent_verification",
-                        "candidate_digest": candidate["candidate_digest"],
-                        "command": verification["test"]["command"],
-                        "exit_code": verification["test"]["exit_code"],
-                        "passed": False,
-                        "reason": "independent verifier rejected the exact candidate digest",
-                        "output": verification["test"]["output"],
-                    }
+                    controller_feedback_record(
+                        attempt=attempt,
+                        candidate_digest=candidate["candidate_digest"],
+                        test_result=test_result,
+                        verification=verification,
+                        retained_root=run_dir,
+                    )
                 )
             else:
                 controller_feedback.append(
-                    {
-                        "attempt": attempt,
-                        "stage": "controller_test",
-                        "candidate_digest": candidate["candidate_digest"],
-                        "command": test_result["command"],
-                        "exit_code": test_result["exit_code"],
-                        "passed": False,
-                        "reason": "required controller test failed",
-                        "output": test_result["output"],
-                    }
+                    controller_feedback_record(
+                        attempt=attempt,
+                        candidate_digest=candidate["candidate_digest"],
+                        test_result=test_result,
+                        retained_root=run_dir,
+                    )
                 )
+            write_json(
+                run_dir / f"attempt-{attempt}-feedback.json",
+                controller_feedback[-1],
+            )
             attempt_cleanup = remove_workspaces(run_dir)
             if not attempt_cleanup["complete"]:
                 raise FlowError("attempt workspace cleanup did not complete")
+            if retry_contract is not None and attempt >= retry_contract["required_attempts"]:
+                break
 
         if accepted_candidate:
             if accepted_test_result is None or accepted_verification is None:
@@ -3209,6 +4306,43 @@ def run_flow(
         closeout(run_dir, control, compose_records)
         mock_notify(run_dir, control)
         append_event(run_dir, "MOCK_NOTIFIED", outcome=control["outcome"])
+        try:
+            finalize_artifact_manifest(run_dir)
+            manifest_issues = verify_artifact_manifest(run_dir)
+            if manifest_issues:
+                raise PolicyDenied("; ".join(manifest_issues))
+        except Exception as exc:
+            draft_existed = (run_dir / "mock-github.json").exists()
+            try:
+                (run_dir / "mock-github.json").unlink(missing_ok=True)
+            except OSError:
+                pass
+            control["state"] = "ARTIFACT_FAILED"
+            control["outcome"] = "ARTIFACT_FAILED"
+            control["failure_reason"] = redact_local_paths(
+                f"retained artifact finalization failed: {type(exc).__name__}: {exc}",
+                [run_dir, run_dir.parent],
+            )
+            write_json(run_dir / "control.json", control)
+            append_event(
+                run_dir,
+                "ARTIFACT_FAILED",
+                reason=control["failure_reason"],
+            )
+            if draft_existed:
+                append_event(run_dir, "MOCK_REVOKED", reason="artifact finalization failed")
+            closeout(run_dir, control, compose_records)
+            mock_notify(run_dir, control)
+            append_event(run_dir, "MOCK_NOTIFIED", outcome=control["outcome"])
+            try:
+                finalize_artifact_manifest(run_dir)
+                if verify_artifact_manifest(run_dir):
+                    (run_dir / ARTIFACT_MANIFEST_NAME).unlink(missing_ok=True)
+            except Exception:
+                try:
+                    (run_dir / ARTIFACT_MANIFEST_NAME).unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     expected = scenario["expected_outcome"]
     if control["outcome"] != expected:
@@ -3422,8 +4556,21 @@ def verify_deepagents_real_model_artifacts(
             or not 0 <= worker_result.get("final_response_bytes", -1) <= 32 * 1024
             or not isinstance(worker_result.get("final_response_sha256"), str)
             or re.fullmatch(r"[0-9a-f]{64}", worker_result.get("final_response_sha256", "")) is None
+            or worker_result.get("candidate_ready") is not True
+            or type(worker_result.get("test_exit_code")) is not int
+            or worker_result.get("test_exit_code") != 0
+            or worker_result.get("proposal_paths") != candidate.get("changed_paths")
         ):
             issues.append("Deep Agents execution worker result is invalid")
+        else:
+            try:
+                validate_attempt_usage_route(
+                    worker_result.get("usage"),
+                    candidate_source="deepagents-real-model",
+                    model_transport=execution.get("model_transport"),
+                )
+            except PolicyDenied:
+                issues.append("Deep Agents execution worker token usage is invalid")
         cleanup = execution.get("cleanup")
         if not isinstance(cleanup, dict) or cleanup.get("complete") is not True:
             issues.append("Deep Agents execution cleanup did not complete")
@@ -3640,12 +4787,643 @@ def verify_trusted_completion_artifacts(
     return issues
 
 
+def deepagents_retained_attempt_issues(
+    *,
+    attempt: int,
+    request: dict[str, Any],
+    candidate: dict[str, Any],
+    result: dict[str, Any],
+    execution: Any,
+) -> list[str]:
+    """Validate every returned SDK attempt, including pre-acceptance failures."""
+    label = f"retained attempt {attempt}"
+    if not isinstance(execution, dict):
+        return [f"{label} Deep Agents execution is invalid"]
+    issues: list[str] = []
+    provider = execution.get("provider")
+    model = execution.get("model")
+    sdk_language = execution.get("sdk_language")
+    scripted_smoke = execution.get("scripted_smoke")
+    invocation_id = execution.get("invocation_id")
+    expected_transport = "scripted-no-transport" if scripted_smoke is True else "provider"
+    expected_package = (
+        DEEPAGENTS_PROVIDER_PACKAGES[sdk_language].get(provider)
+        if sdk_language in SUPPORTED_DEEPAGENTS_LANGUAGES
+        and provider in SUPPORTED_DEEPAGENTS_PROVIDERS
+        else None
+    )
+    if execution.get("kind") != "deepagents-candidate-execution":
+        issues.append(f"{label} Deep Agents execution kind is invalid")
+    if execution.get("attempt") != attempt or execution.get("outcome") != "CANDIDATE_RETURNED":
+        issues.append(f"{label} Deep Agents execution outcome is invalid")
+    if execution.get("session_id") != request.get("session_id"):
+        issues.append(f"{label} Deep Agents session linkage is invalid")
+    if execution.get("baseline_digest") != request.get("baseline_digest"):
+        issues.append(f"{label} Deep Agents baseline linkage is invalid")
+    if (
+        not isinstance(provider, str)
+        or provider not in SUPPORTED_DEEPAGENTS_PROVIDERS
+        or DEEPAGENTS_PROVIDER_PATTERN.fullmatch(provider) is None
+        or not isinstance(model, str)
+        or DEEPAGENTS_MODEL_PATTERN.fullmatch(model) is None
+        or sdk_language not in SUPPORTED_DEEPAGENTS_LANGUAGES
+        or type(scripted_smoke) is not bool
+    ):
+        issues.append(f"{label} Deep Agents runtime identity is invalid")
+    else:
+        if execution.get("runtime_version") != DEEPAGENTS_SDK_VERSIONS[sdk_language]:
+            issues.append(f"{label} Deep Agents runtime version is invalid")
+        if (
+            execution.get("model_spec_sha256")
+            != hashlib.sha256(f"{provider}:{model}".encode()).hexdigest()
+        ):
+            issues.append(f"{label} Deep Agents model digest is invalid")
+        expected_worker = (
+            hashlib.sha256(DEEPAGENTS_WORKER.read_bytes()).hexdigest()
+            if sdk_language == "python"
+            else DEEPAGENTS_TYPESCRIPT_WORKER_BUILD_SHA256
+        )
+        if execution.get("worker_sha256") != expected_worker:
+            issues.append(f"{label} Deep Agents worker digest is invalid")
+        if sdk_language == "typescript" and (
+            execution.get("node_version") != DEEPAGENTS_TYPESCRIPT_NODE_VERSION
+            or execution.get("worker_source_sha256")
+            != hashlib.sha256(DEEPAGENTS_TYPESCRIPT_WORKER_SOURCE.read_bytes()).hexdigest()
+            or execution.get("package_lock_sha256")
+            != hashlib.sha256(DEEPAGENTS_TYPESCRIPT_PACKAGE_LOCK.read_bytes()).hexdigest()
+        ):
+            issues.append(f"{label} TypeScript worker linkage is invalid")
+    if scripted_smoke is True and (provider != "openai" or model != "scripted-smoke"):
+        issues.append(f"{label} scripted-smoke identity is invalid")
+    if execution.get("model_transport") != expected_transport:
+        issues.append(f"{label} model transport is invalid")
+    if execution.get("allowed_filesystem_tools") != list(DEEPAGENTS_ALLOWED_FILESYSTEM_TOOLS):
+        issues.append(f"{label} filesystem tool boundary is invalid")
+    for field in (
+        "memory_enabled",
+        "checkpointer_enabled",
+        "store_enabled",
+        "subagents_enabled",
+        "shell_enabled",
+        "langsmith_tracing_enabled",
+        "profile_plugins_enabled",
+    ):
+        if execution.get(field) is not False:
+            issues.append(f"{label} Deep Agents {field} must be false")
+    for field in ("fresh_session", "controller_is_sole_acceptor"):
+        if execution.get(field) is not True:
+            issues.append(f"{label} Deep Agents {field} must be true")
+    if execution.get("patch_sha256") != candidate.get("patch_sha256"):
+        issues.append(f"{label} Deep Agents patch linkage is invalid")
+    if execution.get("candidate_digest") != candidate.get("candidate_digest"):
+        issues.append(f"{label} Deep Agents candidate linkage is invalid")
+    if (
+        not isinstance(execution.get("cleanup"), dict)
+        or execution["cleanup"].get("complete") is not True
+    ):
+        issues.append(f"{label} Deep Agents cleanup is incomplete")
+
+    worker_result = execution.get("worker_result")
+    repository_check = None
+    test = result.get("test")
+    if isinstance(test, dict) and isinstance(test.get("checks"), list):
+        repository_check = next(
+            (
+                check
+                for check in test["checks"]
+                if isinstance(check, dict) and check.get("stage") == "repository_tests"
+            ),
+            None,
+        )
+    network_attempts = (
+        worker_result.get("network_attempts") if isinstance(worker_result, dict) else None
+    )
+    network_valid = (
+        type(network_attempts) is int and network_attempts == 0
+        if scripted_smoke is True
+        else network_attempts is None
+    )
+    if (
+        not isinstance(worker_result, dict)
+        or set(worker_result) != DEEPAGENTS_WORKER_RESULT_FIELDS
+        or type(worker_result.get("schema_version")) is not int
+        or worker_result.get("schema_version") != 1
+        or worker_result.get("runtime") != "deepagents"
+        or worker_result.get("sdk_language") != sdk_language
+        or expected_package is None
+        or worker_result.get("runtime_version") != DEEPAGENTS_SDK_VERSIONS.get(str(sdk_language))
+        or worker_result.get("provider_package") != expected_package[0]
+        or worker_result.get("provider_package_version") != expected_package[1]
+        or worker_result.get("profile_plugins_enabled") is not False
+        or worker_result.get("model_transport") != expected_transport
+        or not network_valid
+        or worker_result.get("outcome") != "completed"
+        or worker_result.get("invocation_id") != invocation_id
+        or worker_result.get("tool_names") != list(DEEPAGENTS_ALLOWED_FILESYSTEM_TOOLS)
+        or type(worker_result.get("final_response_bytes")) is not int
+        or not 0 <= worker_result.get("final_response_bytes", -1) <= 32 * 1024
+        or not isinstance(worker_result.get("final_response_sha256"), str)
+        or re.fullmatch(r"[0-9a-f]{64}", worker_result.get("final_response_sha256", "")) is None
+        or worker_result.get("candidate_ready") is not True
+        or type(worker_result.get("test_exit_code")) is not int
+        or worker_result.get("test_exit_code") != 0
+        or worker_result.get("proposal_paths") != candidate.get("changed_paths")
+        or not isinstance(repository_check, dict)
+        or type(repository_check.get("exit_code")) is not int
+        or repository_check.get("exit_code") != worker_result.get("test_exit_code")
+        or repository_check.get("passed") is not True
+    ):
+        issues.append(f"{label} Deep Agents worker result is invalid")
+    else:
+        try:
+            validate_attempt_usage_route(
+                worker_result.get("usage"),
+                candidate_source="deepagents-real-model",
+                model_transport=expected_transport,
+            )
+        except PolicyDenied:
+            issues.append(f"{label} Deep Agents worker usage route is invalid")
+    if isinstance(worker_result, dict) and worker_result.get("usage") != result.get("usage"):
+        issues.append(f"{label} Deep Agents worker usage linkage is invalid")
+    return issues
+
+
+def verify_retained_attempt_chain(run_dir: Path, control: dict[str, Any]) -> list[str]:
+    """Verify baseline, feedback, session, digest, readiness, and usage linkage."""
+    issues: list[str] = []
+    attempts = control.get("attempts")
+    if not isinstance(attempts, int) or not 0 <= attempts <= MAX_SEMANTIC_ATTEMPTS:
+        return ["retained attempt count is invalid"]
+    baseline_digest = control.get("baseline_digest")
+    if attempts and not _is_sha256(baseline_digest):
+        issues.append("retained original baseline digest is invalid")
+    scenario = read_json(FIXTURES / "scenarios.json").get(control.get("scenario"))
+    allowed_paths: list[str] | None = None
+    repository: Path | None = None
+    trusted_incident: dict[str, Any] | None = None
+    trusted_diagnosis: dict[str, Any] | None = None
+    trusted_execution_plan: dict[str, Any] | None = None
+    retained_evidence: dict[str, Any] | None = None
+    if not isinstance(scenario, dict):
+        issues.append("retained control scenario is not trusted")
+    elif scenario.get("allowed_changed_paths") is not None:
+        try:
+            allowed_paths = validate_exact_allowed_paths(scenario.get("allowed_changed_paths"))
+            repository = scenario_repository(scenario)
+            trusted_incident = read_json(FIXTURES / str(scenario["incident"]))
+            if not isinstance(trusted_incident, dict):
+                raise PolicyDenied("trusted incident is invalid")
+            trusted_diagnosis = scenario_diagnosis(scenario)
+            trusted_execution_plan = scenario_execution_plan(scenario)
+            if baseline_digest != tree_digest(repository):
+                issues.append("retained original baseline digest does not match trusted fixture")
+            expected_retry_contract = scenario_retry_contract(scenario)
+            if control.get("retry_contract") != expected_retry_contract:
+                issues.append("retained retry contract does not match trusted scenario")
+            if (
+                control.get("outcome") == "SUCCEEDED"
+                and scenario.get("expected_outcome") != "SUCCEEDED"
+            ):
+                issues.append("retained outcome does not match trusted scenario")
+            try:
+                evidence_value = read_json(run_dir / "evidence.json")
+                if isinstance(evidence_value, dict):
+                    retained_evidence = evidence_value
+                else:
+                    issues.append("retained evidence is invalid")
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                if attempts:
+                    issues.append("retained evidence is missing")
+        except (KeyError, OSError, UnicodeError, json.JSONDecodeError, PolicyDenied):
+            issues.append("retained trusted scenario policy is invalid")
+
+    sessions: set[str] = set()
+    invocations: set[str] = set()
+    candidate_digests: list[str] = []
+    usages: list[dict[str, Any]] = []
+    complete_chain_required = (
+        control.get("outcome") == "SUCCEEDED"
+        or control.get("failure_reason") == "semantic attempts exhausted or no candidate remained"
+    )
+    for attempt in range(1, attempts + 1):
+        stem = f"attempt-{attempt}"
+        request_path = run_dir / f"{stem}-request.json"
+        candidate_path = run_dir / f"{stem}-candidate.json"
+        result_path = run_dir / f"{stem}-result.json"
+        records: dict[str, dict[str, Any]] = {}
+        for label, path in (
+            ("request", request_path),
+            ("candidate", candidate_path),
+            ("result", result_path),
+        ):
+            if not path.is_file() or path.is_symlink():
+                if complete_chain_required:
+                    issues.append(f"retained attempt {attempt} is missing {label}")
+                continue
+            try:
+                value = read_json(path)
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                issues.append(f"retained attempt {attempt} has malformed {label}")
+                continue
+            if not isinstance(value, dict):
+                issues.append(f"retained attempt {attempt} has invalid {label}")
+                continue
+            records[label] = value
+
+        request = records.get("request")
+        if request is not None:
+            request_fields = set(request)
+            if (
+                not DEEPAGENTS_REQUEST_REQUIRED_FIELDS.issubset(request_fields)
+                or request_fields
+                - DEEPAGENTS_REQUEST_REQUIRED_FIELDS
+                - DEEPAGENTS_REQUEST_OPTIONAL_FIELDS
+            ):
+                issues.append(f"retained attempt {attempt} request fields are invalid")
+            if request.get("attempt") != attempt or request.get("run_id") != control.get("run_id"):
+                issues.append(f"retained attempt {attempt} request identity is invalid")
+            if request.get("baseline_digest") != baseline_digest:
+                issues.append(f"retained attempt {attempt} baseline linkage is invalid")
+            if request.get("analysis_mode") != control.get("analysis_mode"):
+                issues.append(f"retained attempt {attempt} analysis mode is invalid")
+            if request.get("retry_contract") != control.get("retry_contract"):
+                issues.append(f"retained attempt {attempt} retry contract is invalid")
+            if isinstance(scenario, dict):
+                try:
+                    if request.get("retry_contract") != scenario_retry_contract(scenario):
+                        issues.append(
+                            "retained attempt "
+                            f"{attempt} retry contract differs from trusted scenario"
+                        )
+                except PolicyDenied:
+                    issues.append(f"retained attempt {attempt} trusted retry contract is invalid")
+            if trusted_incident is not None:
+                expected_incident = {
+                    **{
+                        key: trusted_incident[key]
+                        for key in DEEPAGENTS_INCIDENT_FIELDS
+                        if key in trusted_incident
+                    },
+                    "content_trust": "untrusted_data",
+                }
+                if request.get("incident") != expected_incident:
+                    issues.append(
+                        f"retained attempt {attempt} incident differs from trusted scenario"
+                    )
+            if request.get("evidence") != {
+                "content_trust": "untrusted_data",
+                "packet": retained_evidence,
+            }:
+                issues.append(f"retained attempt {attempt} evidence linkage is invalid")
+            expected_policy = {
+                "allowed_paths": allowed_paths,
+                "allowed_path_prefixes": list(ALLOWED_PATCH_PREFIXES),
+                "controller_is_sole_acceptor": True,
+                "maximum_changed_paths": MAX_DEEPAGENTS_CHANGED_PATHS,
+                "required_test": DEEPAGENTS_REQUIRED_TEST,
+                "workspace_root": "/",
+                "model_must_not_claim_acceptance": True,
+            }
+            if request.get("policy") != expected_policy:
+                issues.append(f"retained attempt {attempt} controller policy is invalid")
+            if request.get("output_contract") != {
+                "authority": "advisory-only",
+                "candidate_patch": "derived-by-controller-from-workspace",
+                "acceptance": "controller-owned-verification-only",
+            }:
+                issues.append(f"retained attempt {attempt} output contract is invalid")
+            expected_diagnosis = (
+                {
+                    "content_trust": "untrusted_prior_model_output",
+                    "packet": trusted_diagnosis,
+                }
+                if trusted_diagnosis is not None
+                else None
+            )
+            expected_plan = trusted_execution_plan
+            if request.get("diagnosis") != expected_diagnosis:
+                issues.append(f"retained attempt {attempt} diagnosis input is invalid")
+            if request.get("controller_approved_execution_plan") != expected_plan:
+                issues.append(f"retained attempt {attempt} execution-plan input is invalid")
+            session_id = request.get("session_id")
+            if (
+                not isinstance(session_id, str)
+                or DEEPAGENTS_INVOCATION_PATTERN.fullmatch(session_id) is None
+                or session_id in sessions
+            ):
+                issues.append(f"retained attempt {attempt} session is not fresh and unique")
+            else:
+                sessions.add(session_id)
+            policy = request.get("policy")
+            if not isinstance(policy, dict) or policy.get("allowed_paths") != allowed_paths:
+                issues.append(f"retained attempt {attempt} exact path policy is invalid")
+            feedback = request.get("feedback")
+            if not isinstance(feedback, list) or len(feedback) > MAX_DEEPAGENTS_FEEDBACK_ITEMS:
+                issues.append(f"retained attempt {attempt} feedback is invalid")
+            else:
+                if attempt == 1 and feedback:
+                    issues.append("first retained attempt unexpectedly has retry feedback")
+                feedback_attempts: list[int] = []
+                for item in feedback:
+                    if not isinstance(item, dict):
+                        issues.append(f"retained attempt {attempt} feedback item is invalid")
+                        continue
+                    if set(item) != {
+                        "attempt",
+                        "stage",
+                        "candidate_digest",
+                        "command",
+                        "exit_code",
+                        "passed",
+                        "reason",
+                        "output",
+                        "feedback_sha256",
+                    }:
+                        issues.append(f"retained attempt {attempt} feedback fields are invalid")
+                    supplied = item.get("feedback_sha256")
+                    unhashed = {
+                        key: value for key, value in item.items() if key != "feedback_sha256"
+                    }
+                    expected = hashlib.sha256(
+                        json.dumps(unhashed, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                    ).hexdigest()
+                    prior_attempt = item.get("attempt")
+                    prior_digest = item.get("candidate_digest")
+                    if type(prior_attempt) is int:
+                        feedback_attempts.append(prior_attempt)
+                    if supplied != expected:
+                        issues.append(f"retained attempt {attempt} feedback digest is invalid")
+                    if (
+                        not isinstance(prior_attempt, int)
+                        or prior_attempt >= attempt
+                        or prior_attempt < 1
+                        or prior_attempt > len(candidate_digests)
+                        or prior_digest != candidate_digests[prior_attempt - 1]
+                    ):
+                        issues.append(f"retained attempt {attempt} feedback linkage is invalid")
+                    edge_path = run_dir / f"attempt-{prior_attempt}-feedback.json"
+                    try:
+                        retained_edge = read_json(edge_path)
+                    except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
+                        issues.append(f"retained attempt {attempt} feedback edge is missing")
+                    else:
+                        if retained_edge != item:
+                            issues.append(
+                                f"retained attempt {attempt} feedback edge does not match request"
+                            )
+                expected_feedback_attempts = list(
+                    range(max(1, attempt - MAX_DEEPAGENTS_FEEDBACK_ITEMS), attempt)
+                )
+                if feedback_attempts != expected_feedback_attempts:
+                    issues.append(f"retained attempt {attempt} feedback chain is incomplete")
+
+        candidate = records.get("candidate")
+        if candidate is not None:
+            try:
+                validate_candidate_contract(candidate)
+                if isinstance(scenario, dict):
+                    validate_scenario_candidate_paths(scenario, candidate["changed_paths"])
+            except PolicyDenied:
+                issues.append(f"retained attempt {attempt} candidate contract is invalid")
+            if candidate.get("attempt") != attempt:
+                issues.append(f"retained attempt {attempt} candidate identity is invalid")
+            if candidate.get("source") != control.get("candidate_source"):
+                issues.append(f"retained attempt {attempt} candidate source differs from control")
+            digest = candidate.get("candidate_digest")
+            if not _is_sha256(digest):
+                issues.append(f"retained attempt {attempt} candidate digest is invalid")
+            else:
+                candidate_digests.append(digest)
+            issues.extend(candidate_patch_artifact_issues(run_dir, candidate, attempt))
+            if repository is not None:
+                suffix = (
+                    "deepagents"
+                    if candidate.get("source") == "deepagents-real-model"
+                    else "fixture"
+                )
+                patch_path = run_dir / f"{stem}-{suffix}.patch"
+                try:
+                    recomputed_digest = recompute_retained_candidate_digest(
+                        repository,
+                        patch_path,
+                    )
+                except (OSError, PolicyDenied, FlowError, subprocess.TimeoutExpired):
+                    issues.append(f"retained attempt {attempt} digest cannot be recomputed")
+                else:
+                    if recomputed_digest != candidate.get("candidate_digest"):
+                        issues.append(
+                            f"retained attempt {attempt} candidate digest does not match patch"
+                        )
+
+        result = records.get("result")
+        if result is not None and candidate is not None:
+            if result.get("attempt") != attempt or result.get("run_id") != control.get("run_id"):
+                issues.append(f"retained attempt {attempt} result identity is invalid")
+            if result.get("candidate_digest") != candidate.get("candidate_digest"):
+                issues.append(f"retained attempt {attempt} result digest is invalid")
+            test = result.get("test")
+            test_exit_code = test.get("exit_code") if isinstance(test, dict) else None
+            test_passed = test.get("passed") if isinstance(test, dict) else None
+            if (
+                not isinstance(test, dict)
+                or type(test_exit_code) is not int
+                or type(test_passed) is not bool
+                or test_passed is not (test_exit_code == 0)
+            ):
+                issues.append(f"retained attempt {attempt} test result is invalid")
+            require_ready = test_passed is True
+            try:
+                validate_candidate_readiness(
+                    result.get("readiness"), candidate, require_ready=require_ready
+                )
+                if (
+                    result["readiness"]["test_exit_code"] != test_exit_code
+                    or result["readiness"]["candidate_ready"] is not test_passed
+                ):
+                    issues.append(f"retained attempt {attempt} readiness differs from test")
+            except PolicyDenied:
+                issues.append(f"retained attempt {attempt} readiness contract is invalid")
+            try:
+                attempt_usage = validate_token_usage(result.get("usage"))
+                usages.append(attempt_usage)
+                if candidate.get("source") == "fixture-simulated-deepagents":
+                    validate_attempt_usage_route(
+                        attempt_usage,
+                        candidate_source="fixture-simulated-deepagents",
+                    )
+            except PolicyDenied:
+                issues.append(f"retained attempt {attempt} token usage is invalid")
+            feedback_path = run_dir / f"{stem}-feedback.json"
+            attempt_verification: dict[str, Any] | None = None
+            attempt_verification_path = run_dir / f"{stem}-verification.json"
+            if test_passed is True:
+                try:
+                    loaded_verification = read_json(attempt_verification_path)
+                except (OSError, UnicodeError, json.JSONDecodeError):
+                    issues.append(f"retained attempt {attempt} independent verification is missing")
+                else:
+                    if isinstance(loaded_verification, dict):
+                        attempt_verification = loaded_verification
+                        if loaded_verification.get("candidate_digest") != candidate.get(
+                            "candidate_digest"
+                        ) or loaded_verification.get("tested_digest") != candidate.get(
+                            "candidate_digest"
+                        ):
+                            issues.append(
+                                f"retained attempt {attempt} verification digest is invalid"
+                            )
+                    else:
+                        issues.append(
+                            f"retained attempt {attempt} independent verification is invalid"
+                        )
+            elif attempt_verification_path.exists():
+                issues.append(
+                    f"retained attempt {attempt} unexpectedly has independent verification"
+                )
+            if test_passed is False and not feedback_path.is_file():
+                issues.append(f"retained attempt {attempt} failure feedback is missing")
+            if test_passed is True and feedback_path.exists():
+                if (
+                    attempt_verification is None
+                    or attempt_verification.get("accepted") is not False
+                ):
+                    issues.append(
+                        f"retained attempt {attempt} passed but retained failure feedback"
+                    )
+            if feedback_path.is_file():
+                try:
+                    retained_feedback = read_json(feedback_path)
+                    expected_feedback = controller_feedback_record(
+                        attempt=attempt,
+                        candidate_digest=str(candidate.get("candidate_digest", "")),
+                        test_result=test,
+                        verification=attempt_verification if test_passed is True else None,
+                        retained_root=run_dir,
+                    )
+                except (OSError, UnicodeError, json.JSONDecodeError, PolicyDenied):
+                    issues.append(f"retained attempt {attempt} feedback is not derivable")
+                else:
+                    if retained_feedback != expected_feedback:
+                        issues.append(f"retained attempt {attempt} feedback is not canonical")
+
+        deep_request_path = run_dir / f"{stem}-deepagents-request.json"
+        execution_path = run_dir / f"{stem}-deepagents-execution.json"
+        deep_chain_required = (
+            control.get("candidate_source") == "deepagents-real-model"
+            or (candidate or {}).get("source") == "deepagents-real-model"
+            or deep_request_path.exists()
+            or execution_path.exists()
+        )
+        if deep_chain_required:
+            try:
+                execution = read_json(execution_path)
+                deep_request = read_json(deep_request_path)
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                issues.append(f"retained attempt {attempt} Deep Agents chain is incomplete")
+            else:
+                if not isinstance(execution, dict) or not isinstance(deep_request, dict):
+                    issues.append(f"retained attempt {attempt} Deep Agents chain is invalid")
+                    continue
+                if deep_request != request:
+                    issues.append(
+                        f"retained attempt {attempt} worker request diverges from controller"
+                    )
+                invocation_id = execution.get("invocation_id")
+                if (
+                    not isinstance(invocation_id, str)
+                    or DEEPAGENTS_INVOCATION_PATTERN.fullmatch(invocation_id) is None
+                    or invocation_id in invocations
+                ):
+                    issues.append(f"retained attempt {attempt} invocation is not fresh and unique")
+                else:
+                    invocations.add(invocation_id)
+                if execution.get("session_id") != (request or {}).get("session_id"):
+                    issues.append(f"retained attempt {attempt} execution session is invalid")
+                if execution.get("baseline_digest") != baseline_digest:
+                    issues.append(f"retained attempt {attempt} execution baseline is invalid")
+                worker_result = execution.get("worker_result")
+                if result is not None and isinstance(worker_result, dict):
+                    if worker_result.get("usage") != result.get("usage"):
+                        issues.append(f"retained attempt {attempt} worker usage linkage is invalid")
+                    try:
+                        validate_attempt_usage_route(
+                            result.get("usage"),
+                            candidate_source="deepagents-real-model",
+                            model_transport=execution.get("model_transport"),
+                        )
+                    except PolicyDenied:
+                        issues.append(f"retained attempt {attempt} usage route is invalid")
+                if request is not None and candidate is not None and result is not None:
+                    issues.extend(
+                        deepagents_retained_attempt_issues(
+                            attempt=attempt,
+                            request=request,
+                            candidate=candidate,
+                            result=result,
+                            execution=execution,
+                        )
+                    )
+
+    if len(candidate_digests) != len(set(candidate_digests)):
+        issues.append("retry chain reused a candidate digest")
+    try:
+        if aggregate_token_usage(usages) != control.get("usage"):
+            issues.append("aggregate token usage does not match retained attempts")
+    except PolicyDenied:
+        issues.append("aggregate token usage is invalid")
+    if control.get("outcome") == "SUCCEEDED" and isinstance(scenario, dict):
+        issues.extend(retry_contract_artifact_issues(run_dir, scenario, attempts))
+        try:
+            issues.extend(reverify_retained_retry_patches(run_dir, control, scenario))
+        except PolicyDenied:
+            issues.append("retained retry patches could not be re-verified")
+        accepted_verification_path = run_dir / f"attempt-{attempts}-verification.json"
+        try:
+            if read_json(accepted_verification_path) != read_json(run_dir / "verification.json"):
+                issues.append("accepted retained verification aliases diverge")
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            issues.append("accepted retained verification alias is missing")
+
+    try:
+        events = [json.loads(line) for line in (run_dir / "events.jsonl").read_text().splitlines()]
+        event_names = [item.get("event") for item in events if isinstance(item, dict)]
+    except (OSError, json.JSONDecodeError):
+        issues.append("retained event chain is malformed")
+        event_names = []
+    if control.get("outcome") == "SUCCEEDED" and (run_dir / "mock-github.json").exists():
+        try:
+            ready_index = event_names.index("READY_TO_PUBLISH")
+            published_index = event_names.index("MOCK_PUBLISHED")
+            if published_index <= ready_index:
+                issues.append("draft delivery occurred before successful readiness")
+        except ValueError:
+            issues.append("successful run publication events are incomplete")
+    elif "MOCK_PUBLISHED" in event_names:
+        try:
+            published_index = event_names.index("MOCK_PUBLISHED")
+            revoked_index = event_names.index("MOCK_REVOKED")
+        except ValueError:
+            issues.append("non-successful run retained a publication event")
+        else:
+            if (
+                control.get("outcome") != "ARTIFACT_FAILED"
+                or revoked_index <= published_index
+                or (run_dir / "mock-github.json").exists()
+            ):
+                issues.append("non-successful run retained an unrevoked publication")
+    return sorted(set(issues))
+
+
 def verify_run(run_dir: Path) -> list[str]:
     issues: list[str] = []
     control_path = run_dir / "control.json"
     if not control_path.exists():
         return ["missing control.json"]
     control = read_json(control_path)
+    if control.get("candidate_source") not in CANDIDATE_SOURCES:
+        issues.append("control candidate source is not allowlisted")
+    issues.extend(verify_artifact_manifest(run_dir))
+    issues.extend(verify_retained_attempt_chain(run_dir, control))
     if control["attempts"] > MAX_SEMANTIC_ATTEMPTS:
         issues.append("attempt limit exceeded")
     github_path = run_dir / "mock-github.json"
@@ -3669,8 +5447,13 @@ def verify_run(run_dir: Path) -> list[str]:
             issues.append("successful run is missing pre-delivery cleanup evidence")
         else:
             pre_delivery_cleanup = read_json(pre_delivery_cleanup_path)
-            if pre_delivery_cleanup.get("cleanup_complete") is not True:
-                issues.append("pre-delivery cleanup evidence is incomplete")
+            issues.extend(
+                cleanup_evidence_issues(
+                    run_dir,
+                    pre_delivery_cleanup,
+                    label="pre-delivery",
+                )
+            )
         if not github_path.exists():
             issues.append("successful run has no mock GitHub delivery")
         else:
@@ -3731,7 +5514,22 @@ def verify_run(run_dir: Path) -> list[str]:
                 issues.append("draft delivery verifier receipt linkage is invalid")
     elif github_path.exists():
         issues.append("non-successful run emitted a mock GitHub delivery")
-    if control.get("candidate_source") == "deepagents-real-model":
+    deep_evidence_present = any(run_dir.glob("attempt-*-deepagents-request.json")) or any(
+        run_dir.glob("attempt-*-deepagents-execution.json")
+    )
+    deep_candidate_present = False
+    for candidate_path in run_dir.glob("attempt-*-candidate.json"):
+        try:
+            if read_json(candidate_path).get("source") == "deepagents-real-model":
+                deep_candidate_present = True
+                break
+        except (OSError, json.JSONDecodeError, TypeError):
+            continue
+    if (
+        control.get("candidate_source") == "deepagents-real-model"
+        or deep_evidence_present
+        or deep_candidate_present
+    ):
         issues.extend(verify_deepagents_real_model_artifacts(run_dir, control))
     notification_path = run_dir / "mock-slack.json"
     if not notification_path.exists():
@@ -3755,8 +5553,24 @@ def verify_run(run_dir: Path) -> list[str]:
         except (KeyError, OSError, json.JSONDecodeError, TypeError):
             issues.append("mock Slack delivery is invalid")
     closeout_path = run_dir / "closeout.json"
-    if not closeout_path.exists() or not read_json(closeout_path)["cleanup_complete"]:
+    if not closeout_path.exists():
         issues.append("cleanup did not complete")
+    else:
+        try:
+            closeout_record = read_json(closeout_path)
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            issues.append("cleanup did not complete")
+        else:
+            issues.extend(
+                cleanup_evidence_issues(
+                    run_dir,
+                    closeout_record,
+                    label="closeout",
+                    closeout_record=True,
+                )
+            )
+            if control.get("cleanup_complete") is not True:
+                issues.append("control cleanup state is incomplete")
     if list(run_dir.glob("attempt-*/workspace")):
         issues.append("workspace remains after closeout")
     for path in run_dir.rglob("*"):
@@ -3920,6 +5734,40 @@ def cleanup_existing(run_dir: Path) -> dict[str, Any]:
                 }
     cleanup = closeout(run_dir, control, records)
     mock_notify(run_dir, control)
+    try:
+        finalize_artifact_manifest(run_dir)
+        manifest_issues = verify_artifact_manifest(run_dir)
+        if manifest_issues:
+            raise PolicyDenied("; ".join(manifest_issues))
+    except Exception as exc:
+        draft_existed = (run_dir / "mock-github.json").exists()
+        try:
+            (run_dir / "mock-github.json").unlink(missing_ok=True)
+        except OSError:
+            pass
+        control["state"] = "ARTIFACT_FAILED"
+        control["outcome"] = "ARTIFACT_FAILED"
+        control["failure_reason"] = redact_local_paths(
+            f"retained artifact finalization failed during cleanup recovery: "
+            f"{type(exc).__name__}: {exc}",
+            [run_dir, run_dir.parent],
+        )
+        write_json(run_dir / "control.json", control)
+        append_event(run_dir, "ARTIFACT_FAILED", reason=control["failure_reason"])
+        if draft_existed:
+            append_event(run_dir, "MOCK_REVOKED", reason="artifact finalization failed")
+        cleanup = closeout(run_dir, control, records)
+        mock_notify(run_dir, control)
+        append_event(run_dir, "MOCK_NOTIFIED", outcome=control["outcome"])
+        try:
+            finalize_artifact_manifest(run_dir)
+            if verify_artifact_manifest(run_dir):
+                (run_dir / ARTIFACT_MANIFEST_NAME).unlink(missing_ok=True)
+        except Exception:
+            try:
+                (run_dir / ARTIFACT_MANIFEST_NAME).unlink(missing_ok=True)
+            except OSError:
+                pass
     return cleanup
 
 
@@ -4012,37 +5860,37 @@ def preflight(
                 f"{deepagents_provider}: "
                 + ", ".join(provider_configuration["missing_environment_names"])
             )
-    docker_status = "not requested"
-    if with_docker:
-        if not shutil.which("docker"):
-            problems.append("missing required command: docker")
+    docker_status = "required for controller-owned candidate tests"
+    if not shutil.which("docker"):
+        problems.append("missing required command: docker")
+    else:
+        result = command(
+            ["docker", "info", "--format", "{{.ServerVersion}}|{{.Architecture}}"],
+            cwd=PACKAGE_ROOT,
+            timeout=20,
+        )
+        docker_status = result.stdout.strip()
+        if result.returncode != 0:
+            problems.append("Docker daemon is not ready")
         else:
-            result = command(
-                ["docker", "info", "--format", "{{.ServerVersion}}|{{.Architecture}}"],
+            image_result = command(
+                [
+                    "docker",
+                    "image",
+                    "inspect",
+                    "--format",
+                    "{{.Id}}|{{.Architecture}}",
+                    CANDIDATE_TEST_IMAGE,
+                ],
                 cwd=PACKAGE_ROOT,
                 timeout=20,
             )
-            docker_status = result.stdout.strip()
-            if result.returncode != 0:
-                problems.append("Docker daemon is not ready")
-            else:
-                image_result = command(
-                    [
-                        "docker",
-                        "image",
-                        "inspect",
-                        "--format",
-                        "{{.Id}}|{{.Architecture}}",
-                        CANDIDATE_TEST_IMAGE,
-                    ],
-                    cwd=PACKAGE_ROOT,
-                    timeout=20,
+            if image_result.returncode != 0:
+                problems.append(
+                    "pinned candidate test image is unavailable; run "
+                    "./scripts/bootstrap-pinned-images.sh sandbox"
                 )
-                if image_result.returncode != 0:
-                    problems.append(
-                        "pinned candidate test image is unavailable; run "
-                        "./scripts/bootstrap-pinned-images.sh sandbox"
-                    )
+        if with_docker:
             scenarios = read_json(FIXTURES / "scenarios.json")
             for scenario_name, scenario in sorted(scenarios.items()):
                 if "compose_file" not in scenario:
@@ -4258,6 +6106,11 @@ def parser() -> argparse.ArgumentParser:
         default="retry-success",
     )
     run_parser.add_argument("--with-docker", action="store_true")
+    run_parser.add_argument(
+        "--independent-diagnosis",
+        action="store_true",
+        help="derive a candidate without supplied diagnosis or edit-plan artifacts",
+    )
     run_parser.add_argument("--budget-seconds", type=float, default=MAX_REMEDIATION_SECONDS)
     run_parser.add_argument("--max-attempts", type=int, default=MAX_SEMANTIC_ATTEMPTS)
     run_parser.add_argument(
@@ -4354,6 +6207,7 @@ def main() -> int:
         run_dir, control = run_flow(
             args.scenario,
             with_docker=args.with_docker,
+            independent_diagnosis=args.independent_diagnosis,
             budget_seconds=args.budget_seconds,
             max_attempts=args.max_attempts,
             candidate_provider=candidate_provider,

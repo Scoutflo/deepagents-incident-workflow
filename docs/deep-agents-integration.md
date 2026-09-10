@@ -13,7 +13,8 @@ Python worker uses `deepagents==0.7.11`; the TypeScript worker uses
 
 - a disposable `FilesystemBackend` in virtual-root mode;
 - only `ls`, `read_file`, `write_file`, `edit_file`, `glob`, and `grep`;
-- explicit write allow-rules followed by default-deny rules;
+- exact scenario file allow-rules beneath trusted package prefixes, followed by
+  default-deny rules;
 - no shell, delete tool, subagent, skill, memory, checkpointer, store, MCP,
   hook, plugin, interpreter, or LangSmith tracing; and
 - a fresh process and ephemeral home for every attempt.
@@ -97,6 +98,18 @@ It cannot approve its own result. The controller independently:
 
 Model text, tool output, LangGraph state, process exit zero, and candidate files
 are never acceptance evidence by themselves.
+
+Each worker must nevertheless return a strict, untrusted readiness claim:
+`candidate_ready: true`, `test_exit_code: 0`, and sorted proposal paths. The
+host compares those paths with its own shadow-Git diff and rejects a mismatch.
+Only the later controller tests, trusted receipts, clean reapplication, and
+exact-digest comparison can authorize the local draft artifact.
+
+Both SDK workers normalize provider usage metadata into exact per-attempt input,
+output, reasoning, cache-read, cache-write, and total token buckets. Reasoning
+tokens must be a subset of output tokens. Pricing and cost remain `null` unless
+they are backed by a separately reviewed source; the scripted no-transport lane
+is the only lane allowed to report exact zero cost.
 
 ## Official references
 

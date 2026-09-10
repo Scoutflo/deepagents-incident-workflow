@@ -8,7 +8,7 @@ capabilities.
 
 ## Current compatibility status
 
-The reviewed `deepagents-code==0.1.65` CLI is not used by the workflow. Its
+The reviewed `deepagents-code==0.1.68` CLI is not used by the workflow. Its
 normal runtime includes a local client/server process, SQLite-backed sessions,
 memory and instruction discovery, skills, a general-purpose subagent, goal
 middleware, `fetch_url`, `get_current_thread_id`, hooks, plugins, and update
@@ -18,6 +18,18 @@ approval, automatic memory writes, and updates—but do not provide one supporte
 mode that disables all memory loading, skills, subagents, goals, hooks, plugins,
 session persistence, and non-filesystem tools. The stock CLI therefore cannot
 meet this project's exact six-tool contract.
+
+The last promoted dependency snapshot still records 0.1.65. The 0.1.68 review
+is compatibility-only and does not replace that evidence while the official
+upstream documentation inventory contains a missing page.
+
+Versions 0.1.66 through 0.1.68 improve request-time workspace binding and make
+the bound workspace visible in shell approvals. They also scope policy,
+dotenv, LangSmith authentication, and tracing state per workspace and refuse a
+second sandbox workspace. The CLI still retains durable sessions and the
+ambient features above, including a default general-purpose subagent. Those
+are useful interactive-product changes, but they do not close the workflow's
+state, tool, or network-isolation gaps.
 
 Wrapping the whole CLI with Docker network mode `none` also blocks the ordinary
 remote-model connection. Allowing broad egress would restore model access but
@@ -53,5 +65,5 @@ the SDK remains the supported integration and the CLI lane remains disabled.
 ## Upstream references
 
 - [Deep Agents Code overview](https://docs.langchain.com/oss/deepagents/code/overview)
-- [`deepagents-code` 0.1.65 source](https://github.com/langchain-ai/deepagents/tree/a233ded7cffd4cc5c81e5767780bf93472dd8fe7/libs/code)
-- [Upstream threat model](https://github.com/langchain-ai/deepagents/blob/a233ded7cffd4cc5c81e5767780bf93472dd8fe7/libs/code/THREAT_MODEL.md)
+- [`deepagents-code` 0.1.68 source](https://github.com/langchain-ai/deepagents/tree/1c477e982d3d4f6027e0928d03516c4520b25e21/libs/code)
+- [Upstream threat model](https://github.com/langchain-ai/deepagents/blob/1c477e982d3d4f6027e0928d03516c4520b25e21/libs/code/THREAT_MODEL.md)

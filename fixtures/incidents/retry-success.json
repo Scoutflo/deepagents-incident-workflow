@@ -5,6 +5,7 @@
   "base_revision": "fixture-base-v1",
   "service": "backend",
   "environment": "prod",
+  "allowed_changed_paths": ["app/subject.py"],
   "evidence_window_minutes": 10,
   "summary": "Subjects containing repeated whitespace are not normalized consistently.",
   "instructions": "Reproduce the normalization failure and prepare the smallest verified fix."

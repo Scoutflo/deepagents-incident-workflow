@@ -41,8 +41,23 @@ def worker_result(invocation_id: str, sdk_language: str = "python", **changes: o
         "tool_names": list(runner.DEEPAGENTS_ALLOWED_FILESYSTEM_TOOLS),
         "final_response_bytes": 4,
         "final_response_sha256": runner.hashlib.sha256(b"done").hexdigest(),
+        "candidate_ready": True,
+        "test_exit_code": 0,
+        "proposal_paths": ["app/subject.py"],
+        "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "reasoning_tokens": 1,
+            "cache_read_tokens": 1,
+            "cache_write_tokens": 0,
+            "total_tokens": 5,
+            "cost_usd": None,
+            "pricing_source": None,
+        },
     }
     value.update(changes)
+    if value["model_transport"] == "scripted-no-transport" and "usage" not in changes:
+        value["usage"] = runner.zero_token_usage("scripted-no-transport")
     return value
 
 
@@ -58,18 +73,24 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             evidence=runner.collect_evidence(incident),
             feedback=feedback or [],
             deadline=time.monotonic() + 30,
+            exact_allowed_paths=["app/subject.py"],
+            baseline_digest=runner.tree_digest(runner.FIXTURES / "repository"),
+            session_id=f"{attempt:032x}",
         )
         return {"artifact_dir": artifact_dir, "packet": packet}
 
     def verified_deepagents_run(self, artifact_root: Path, sdk_language: str = "python") -> Path:
-        patch_payload = (runner.FIXTURES / "patches" / "correct.patch").read_bytes()
+        patch_payload = (
+            runner.FIXTURES / "patches" / "event-indexing-collision-correct.patch"
+        ).read_bytes()
         patch_sha256 = runner.hashlib.sha256(patch_payload).hexdigest()
         changed_paths = runner.validate_deepagents_patch_bytes(patch_payload)[1]
         digest_root = artifact_root / "digest-work"
-        digest_workspace = runner.create_workspace(digest_root, "candidate")
+        repository = runner.FIXTURES / "repositories" / "event-indexing-collision"
+        digest_workspace = runner.create_workspace(digest_root, "candidate", repository)
         applied = runner.apply_candidate(
             digest_workspace,
-            runner.FIXTURES / "patches" / "correct.patch",
+            runner.FIXTURES / "patches" / "event-indexing-collision-correct.patch",
             time.monotonic() + 10,
         )
         candidate_digest = applied["candidate_digest"]
@@ -80,16 +101,29 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
         run_dir.mkdir()
         patch_name = "attempt-1-deepagents.patch"
         invocation_id = "a" * 32
-        fixture_digest = runner.tree_digest(runner.FIXTURES / "repository")
+        session_id = "b" * 32
+        fixture_digest = runner.tree_digest(repository)
+        usage = worker_result(invocation_id, sdk_language)["usage"]
         verifier_sha256 = runner.verifier_bundle_digest(
-            runner.PACKAGE_ROOT / "verifiers" / "subject_logic.py"
+            runner.PACKAGE_ROOT / "verifiers" / "event_indexing_logic.py"
         )
 
         def trusted_test(phase: str, nonce: str) -> dict:
             return {
+                "command": "controller-owned synthetic verification",
+                "exit_code": 0,
                 "passed": True,
+                "output": runner.TRUSTED_VERIFIER_COMPLETION + "\n",
                 "checks": [
                     {
+                        "stage": "repository_tests",
+                        "command": runner.DEEPAGENTS_REQUIRED_TEST,
+                        "exit_code": 0,
+                        "passed": True,
+                        "output": "synthetic repository tests passed\n",
+                    },
+                    {
+                        "stage": "controller_verifier",
                         "exit_code": 0,
                         "process_exit_code": 0,
                         "passed": True,
@@ -116,7 +150,7 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
                             },
                         },
                         "output": runner.TRUSTED_VERIFIER_COMPLETION + "\n",
-                    }
+                    },
                 ],
             }
 
@@ -128,16 +162,47 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             {
                 "attempts": 1,
                 "run_id": run_id,
-                "scenario": "retry-success",
-                "issue_id": "INC-1001",
+                "scenario": "event-indexing-collision",
+                "issue_id": "DEMO-INC-042",
                 "repository": runner.EXPECTED_REPOSITORY,
-                "base_revision": "fixture-base-v1",
+                "base_revision": "fixture-event-indexing-collision-v1",
                 "outcome": "SUCCEEDED",
                 "candidate_source": "deepagents-real-model",
                 "candidate_digest": candidate_digest,
                 "pre_delivery_cleanup_complete": True,
+                "cleanup_complete": True,
+                "analysis_mode": "planned",
+                "baseline_digest": fixture_digest,
+                "usage": usage,
             },
         )
+        incident = runner.read_json(runner.FIXTURES / "incidents" / "event-indexing-collision.json")
+        evidence = runner.collect_evidence(
+            incident,
+            runner.FIXTURES / "evidence" / "event-indexing-collision.json",
+        )
+        diagnosis = runner.read_json(
+            runner.FIXTURES / "diagnoses" / "event-indexing-collision.json"
+        )
+        execution_plan = runner.read_json(
+            runner.FIXTURES / "execution-plans" / "event-indexing-collision.json"
+        )
+        request = runner.build_deepagents_request(
+            run_id=run_id,
+            attempt=1,
+            incident=incident,
+            evidence=evidence,
+            feedback=[],
+            deadline=time.monotonic() + 30,
+            exact_allowed_paths=["app/idempotency.py", "app/search_documents.py"],
+            baseline_digest=fixture_digest,
+            session_id=session_id,
+            diagnosis=diagnosis,
+            execution_plan=execution_plan,
+        )
+        runner.write_json(run_dir / "evidence.json", evidence)
+        runner.write_json(run_dir / "attempt-1-request.json", request)
+        runner.write_json(run_dir / "attempt-1-deepagents-request.json", request)
         runner.write_json(
             run_dir / "attempt-1-candidate.json",
             {
@@ -154,6 +219,7 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             "schema_version": 1,
             "kind": "deepagents-candidate-execution",
             "attempt": 1,
+            "session_id": session_id,
             "invocation_id": invocation_id,
             "provider": "openai",
             "model": "example-model",
@@ -176,8 +242,13 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             "scripted_smoke": False,
             "model_transport": "provider",
             "fresh_session": True,
+            "baseline_digest": fixture_digest,
             "controller_is_sole_acceptor": True,
-            "worker_result": worker_result(invocation_id, sdk_language),
+            "worker_result": worker_result(
+                invocation_id,
+                sdk_language,
+                proposal_paths=changed_paths,
+            ),
             "outcome": "CANDIDATE_RETURNED",
             "patch_sha256": patch_sha256,
             "candidate_digest": candidate_digest,
@@ -198,28 +269,40 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
         runner.write_json(run_dir / "attempt-1-deepagents-execution.json", execution)
         runner.write_json(
             run_dir / "attempt-1-result.json",
-            {"attempt": 1, "candidate_digest": candidate_digest, "test": attempt_test},
-        )
-        runner.write_json(
-            run_dir / "verification.json",
             {
-                "accepted": True,
+                "run_id": run_id,
+                "attempt": 1,
                 "candidate_digest": candidate_digest,
-                "tested_digest": candidate_digest,
-                "test": independent_test,
+                "test": attempt_test,
+                "readiness": {
+                    "candidate_ready": True,
+                    "test_exit_code": 0,
+                    "proposal_paths": changed_paths,
+                    "candidate_digest": candidate_digest,
+                    "controller_is_authoritative": True,
+                },
+                "usage": usage,
             },
         )
+        verification = {
+            "accepted": True,
+            "candidate_digest": candidate_digest,
+            "tested_digest": candidate_digest,
+            "test": independent_test,
+        }
+        runner.write_json(run_dir / "attempt-1-verification.json", verification)
+        runner.write_json(run_dir / "verification.json", verification)
         receipts = [
-            attempt_test["checks"][0]["receipt"],
-            independent_test["checks"][0]["receipt"],
+            attempt_test["checks"][1]["receipt"],
+            independent_test["checks"][1]["receipt"],
         ]
         runner.write_json(
             run_dir / "mock-github.json",
             {
                 "kind": "mock_github_delivery",
                 "repository": runner.EXPECTED_REPOSITORY,
-                "base": "fixture-base-v1",
-                "head": f"deepagents/inc-1001-{run_id[-8:]}",
+                "base": "fixture-event-indexing-collision-v1",
+                "head": f"deepagents/demo-inc-042-{run_id[-8:]}",
                 "draft": True,
                 "candidate_digest": candidate_digest,
                 "operations": ["create_branch", "create_commit", "create_pull_request"],
@@ -241,7 +324,7 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             {
                 "kind": "mock_slack_delivery",
                 "run_id": run_id,
-                "issue_id": "INC-1001",
+                "issue_id": "DEMO-INC-042",
                 "outcome": "SUCCEEDED",
                 "attempts": 1,
                 "message": (
@@ -251,9 +334,44 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
         )
         runner.write_json(
             run_dir / "pre-delivery-cleanup.json",
-            {"cleanup_complete": True},
+            {
+                "cleanup_complete": True,
+                "workspace_cleanup": {"complete": True, "removed": [], "failures": []},
+                "compose_cleanup": [],
+                "candidate_container_cleanup": {"complete": True, "results": []},
+                "deepagents_cleanup_complete": True,
+            },
         )
-        runner.write_json(run_dir / "closeout.json", {"cleanup_complete": True})
+        runner.write_json(
+            run_dir / "closeout.json",
+            {
+                "at": "2026-08-25T12:00:00+00:00",
+                "cleanup_complete": True,
+                "workspace_cleanup": {"complete": True, "removed": [], "failures": []},
+                "compose_cleanup": [],
+                "candidate_container_cleanup": {"complete": True, "results": []},
+                "deepagents_cleanup_complete": True,
+                "retained": [
+                    "control.json",
+                    "events.jsonl",
+                    "evidence.json when collected",
+                    "attempt result packets",
+                    "Deep Agents request, execution, and exact patch evidence when used",
+                    "verification.json on success",
+                    "mock delivery payloads",
+                ],
+            },
+        )
+        for event in (
+            "RECEIVED",
+            "TEST_RESULT",
+            "READY_TO_PUBLISH",
+            "MOCK_PUBLISHED",
+            "CLOSED",
+            "MOCK_NOTIFIED",
+        ):
+            runner.append_event(run_dir, event)
+        runner.finalize_artifact_manifest(run_dir)
         return run_dir
 
     def test_request_packet_is_redacted_bounded_and_controller_owned(self) -> None:
@@ -262,6 +380,11 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             {
                 "attempt": number,
                 "stage": "controller_test",
+                "candidate_digest": f"{number:064x}",
+                "command": "python -m unittest",
+                "exit_code": 1,
+                "passed": False,
+                "reason": "synthetic failure",
                 "output": "person@example.invalid token=synthetic-sensitive-value " + "x" * 4000,
                 "extra_untrusted_field": "must not cross the boundary",
             }
@@ -274,6 +397,9 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             evidence=runner.read_json(runner.FIXTURES / "evidence.json"),
             feedback=feedback,
             deadline=time.monotonic() + 30,
+            exact_allowed_paths=["app/subject.py"],
+            baseline_digest=runner.tree_digest(runner.FIXTURES / "repository"),
+            session_id="1" * 32,
         )
         serialized = json.dumps(packet)
         self.assertTrue(packet["policy"]["controller_is_sole_acceptor"])
@@ -282,7 +408,10 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
         self.assertNotIn("extra_untrusted_field", serialized)
         self.assertNotIn("person@example.invalid", serialized)
         self.assertNotIn("synthetic-sensitive-value", serialized)
-        self.assertEqual(packet["policy"]["allowed_paths"], list(runner.ALLOWED_PATCH_PREFIXES))
+        self.assertEqual(packet["policy"]["allowed_paths"], ["app/subject.py"])
+        self.assertEqual(
+            packet["policy"]["allowed_path_prefixes"], list(runner.ALLOWED_PATCH_PREFIXES)
+        )
 
     def test_public_worker_schemas_match_both_runtime_ends(self) -> None:
         request_schema = runner.read_json(
@@ -330,6 +459,9 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             evidence=runner.collect_evidence(incident),
             feedback=[],
             deadline=time.monotonic() + 30,
+            exact_allowed_paths=["app/subject.py"],
+            baseline_digest=runner.tree_digest(runner.FIXTURES / "repository"),
+            session_id="2" * 32,
         )
         with tempfile.TemporaryDirectory() as temporary:
             request_path = Path(temporary) / "request.json"
@@ -349,6 +481,39 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "request schema is invalid"):
                 worker._load_request(request_path)
 
+            invalid_retry = {
+                **packet,
+                "retry_contract": {
+                    "required_attempts": True,
+                    "prior_attempt_failure_stage": "controller_verifier",
+                },
+            }
+            runner.write_json(request_path, invalid_retry)
+            with self.assertRaisesRegex(ValueError, "retry contract"):
+                worker._load_request(request_path)
+
+            malformed_packets = {
+                "run ID": {**packet, "run_id": ""},
+                "attempt": {**packet, "attempt": True},
+                "remaining budget": {**packet, "remaining_budget_seconds": 0},
+                "incident": {**packet, "incident": {}},
+                "evidence": {**packet, "evidence": {}},
+                "output contract": {**packet, "output_contract": {}},
+                "policy": {
+                    **packet,
+                    "policy": {
+                        key: value
+                        for key, value in packet["policy"].items()
+                        if key != "workspace_root"
+                    },
+                },
+            }
+            for label, invalid in malformed_packets.items():
+                with self.subTest(nested=label):
+                    runner.write_json(request_path, invalid)
+                    with self.assertRaisesRegex(ValueError, f"request {label} is invalid"):
+                        worker._load_request(request_path)
+
     def test_execution_plan_is_bound_to_incident_test_and_path_policy(self) -> None:
         incident = runner.read_json(runner.FIXTURES / "incidents" / "event-indexing-collision.json")
         evidence = runner.read_json(runner.FIXTURES / "evidence" / "event-indexing-collision.json")
@@ -362,6 +527,11 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             evidence=evidence,
             feedback=[],
             deadline=time.monotonic() + 30,
+            exact_allowed_paths=["app/idempotency.py", "app/search_documents.py"],
+            baseline_digest=runner.tree_digest(
+                runner.FIXTURES / "repositories" / "event-indexing-collision"
+            ),
+            session_id="3" * 32,
             execution_plan=original,
         )
         self.assertEqual(
@@ -385,6 +555,11 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
                     evidence=evidence,
                     feedback=[],
                     deadline=time.monotonic() + 30,
+                    exact_allowed_paths=["app/idempotency.py", "app/search_documents.py"],
+                    baseline_digest=runner.tree_digest(
+                        runner.FIXTURES / "repositories" / "event-indexing-collision"
+                    ),
+                    session_id="4" * 32,
                     execution_plan=plan,
                 )
 
@@ -596,6 +771,66 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
             self.assertEqual(command[command.index("--model") + 1], "example-model")
             self.assertNotIn("dcode", command)
             self.assertNotIn("--scripted-smoke", command)
+
+    def test_worker_proposal_paths_must_equal_the_host_derived_diff(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            artifact_dir = Path(temporary) / "run"
+            artifact_dir.mkdir()
+            workspace = runner.create_workspace(artifact_dir, "attempt-1")
+            provider = runner.DeepAgentsCandidateProvider(
+                provider="openai", model="example-model", runtime_python=sys.executable
+            )
+            incident = runner.read_json(runner.FIXTURES / "incidents" / "retry-success.json")
+            allowed_paths = ["app/__init__.py", "app/subject.py"]
+            incident["allowed_changed_paths"] = allowed_paths
+            request = {
+                "artifact_dir": artifact_dir,
+                "packet": runner.build_deepagents_request(
+                    run_id="synthetic-test-run",
+                    attempt=1,
+                    incident=incident,
+                    evidence=runner.collect_evidence(incident),
+                    feedback=[],
+                    deadline=time.monotonic() + 30,
+                    exact_allowed_paths=allowed_paths,
+                    baseline_digest=runner.tree_digest(runner.FIXTURES / "repository"),
+                    session_id="1" * 32,
+                ),
+            }
+
+            def invoke(args, *, cwd, environment, timeout):
+                del cwd, environment, timeout
+                sandbox = Path(args[args.index("--workspace") + 1])
+                result_path = Path(args[args.index("--result") + 1])
+                invocation_id = args[args.index("--invocation-id") + 1]
+                subject = sandbox / "app" / "subject.py"
+                subject.write_text(
+                    subject.read_text(encoding="utf-8").replace(
+                        "    return value.strip()\n",
+                        '    return " ".join(value.split()).lower()\n',
+                    ),
+                    encoding="utf-8",
+                )
+                runner.write_json(
+                    result_path,
+                    worker_result(invocation_id, proposal_paths=allowed_paths),
+                )
+                return subprocess.CompletedProcess(args, 0, "", "")
+
+            with (
+                mock.patch.object(runner, "run_deepagents_process", side_effect=invoke),
+                self.assertRaisesRegex(runner.PolicyDenied, "host-derived patch paths"),
+            ):
+                provider.create_candidate(
+                    attempt=1,
+                    workspace=workspace,
+                    deadline=time.monotonic() + 30,
+                    request=request,
+                )
+
+            execution = runner.read_json(artifact_dir / "attempt-1-deepagents-execution.json")
+            self.assertEqual(execution["outcome"], "FAILED")
+            self.assertTrue(execution["cleanup"]["complete"])
 
     def test_typescript_provider_uses_the_same_controller_boundary(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -911,6 +1146,71 @@ class DeepAgentsCandidateProviderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             run_dir = self.verified_deepagents_run(Path(temporary), "typescript")
             self.assertEqual(runner.verify_run(run_dir), [])
+
+    def test_every_retained_worker_attempt_uses_repository_test_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = self.verified_deepagents_run(Path(temporary))
+            request = runner.read_json(run_dir / "attempt-1-request.json")
+            candidate = runner.read_json(run_dir / "attempt-1-candidate.json")
+            result = runner.read_json(run_dir / "attempt-1-result.json")
+            execution = runner.read_json(run_dir / "attempt-1-deepagents-execution.json")
+            result["test"]["passed"] = False
+            result["test"]["exit_code"] = 1
+            held_out = next(
+                check
+                for check in result["test"]["checks"]
+                if check["stage"] == "controller_verifier"
+            )
+            held_out.update(
+                {
+                    "passed": False,
+                    "exit_code": 1,
+                    "process_exit_code": 1,
+                    "trusted_verifier_completed": False,
+                    "receipt": None,
+                }
+            )
+            self.assertEqual(
+                runner.deepagents_retained_attempt_issues(
+                    attempt=1,
+                    request=request,
+                    candidate=candidate,
+                    result=result,
+                    execution=execution,
+                ),
+                [],
+            )
+            execution["worker_result"]["candidate_ready"] = False
+            self.assertIn(
+                "retained attempt 1 Deep Agents worker result is invalid",
+                runner.deepagents_retained_attempt_issues(
+                    attempt=1,
+                    request=request,
+                    candidate=candidate,
+                    result=result,
+                    execution=execution,
+                ),
+            )
+
+    def test_candidate_source_downgrade_cannot_hide_sdk_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = self.verified_deepagents_run(Path(temporary))
+            control_path = run_dir / "control.json"
+            control = runner.read_json(control_path)
+            control["candidate_source"] = "fixture-simulated-deepagents"
+            runner.write_json(control_path, control)
+            (run_dir / "attempt-1-deepagents-request.json").unlink()
+            (run_dir / "attempt-1-deepagents-execution.json").unlink()
+            runner.finalize_artifact_manifest(run_dir)
+            issues = runner.verify_run(run_dir)
+            self.assertIn(
+                "retained attempt 1 candidate source differs from control",
+                issues,
+            )
+            self.assertIn(
+                "retained attempt 1 Deep Agents chain is incomplete",
+                issues,
+            )
 
     def test_typescript_artifact_chain_rejects_worker_build_tampering(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

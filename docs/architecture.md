@@ -40,12 +40,21 @@ The fixture provider applies reviewed patches through the same candidate contrac
    skills, or subagents;
 7. exposes only `ls`, `read_file`, `write_file`, `edit_file`, `glob`, and `grep`
    through an explicitly virtual-root `FilesystemBackend`;
-8. applies explicit write-prefix permissions followed by default-deny rules;
+8. applies the scenario's exact file allowlist beneath trusted package prefixes,
+   followed by default-deny rules;
 9. starts the worker in an isolated process group and terminates that group on timeout;
 10. requires an exact-field, language-bound completion record described by
     `schemas/deepagents-worker-result.schema.json`;
-11. ignores model success claims and derives the patch from the shadow Git baseline;
-12. deletes the worker directory before writing final execution evidence.
+11. requires the worker's untrusted readiness claim to contain
+    `candidate_ready: true`, test exit zero, and proposal paths exactly matching
+    the host-derived patch paths;
+12. ignores that claim as acceptance evidence and derives the patch from the
+    shadow Git baseline;
+13. deletes the worker directory before writing final execution evidence.
+
+Planned mode may include a controller-approved diagnosis or edit plan.
+`--independent-diagnosis` is an explicit alternative and fails closed if either
+artifact is supplied; it never silently discards prior analysis.
 
 The host process may contact only the explicitly selected model provider. Only
 provider-specific credential names are forwarded; ambient base-URL,
@@ -72,6 +81,13 @@ The trusted verifier parent owns assertions and the terminal completion marker. 
 
 After tests pass, the controller recreates a clean workspace, reapplies the exact patch, reruns verification, and compares the resulting tree digest with the accepted candidate digest.
 
+The synthetic retry scenario also carries a trusted `retry_contract`. Its first
+candidate passes repository-visible tests and fails only the controller-owned
+held-out verifier. Publication is eligible only on the contract's exact second
+attempt, after digest-linked feedback has reached a fresh session and the new
+candidate digest differs from every earlier attempt. An unexpectedly successful
+first candidate fails closed instead of bypassing the retry exercise.
+
 The optional PostgreSQL/Kafka/OpenSearch scenario is an additional veto-only exercise, not the acceptance authority. Its unprivileged verifier parses the same narrow candidate AST without importing candidate modules, then uses the resulting values while exercising synthetic services on an internal network. The controller-owned network-disabled verifier must pass first. This service lane must not be reused for customer code, live data, or real credentials without a separate isolation design and review.
 
 ## Evidence and artifacts
@@ -87,10 +103,20 @@ Each run records:
   capability flags, invocation identifier, and cleanup result when used;
 - repository-test and trusted-verifier results;
 - clean-reapply verification;
+- exact per-attempt input, output, reasoning, cache-read, cache-write, and total
+  token buckets plus their aggregate (unknown pricing and cost stay `null`);
 - local draft delivery payloads;
 - closeout and cleanup status.
 
-Artifacts are ignored local evidence, not immutable attestations. The verifier receipt and control state are never mounted into the candidate workspace.
+Before retention, known package, home, run, and workspace paths are redacted
+from structured text; patch bytes and relative patch paths are never rewritten.
+Because patch bytes are immutable evidence, a patch containing a known host path
+is rejected rather than rewritten.
+The last write is an allowlisted SHA-256 manifest that detects missing, extra,
+or changed artifacts and records internal digest links. Manifest signing is
+deferred, so artifacts remain local integrity evidence rather than an immutable
+or third-party attestation. The verifier receipt and control state are never
+mounted into the candidate workspace.
 
 ## LangGraph and memory
 

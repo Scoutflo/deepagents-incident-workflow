@@ -52,11 +52,15 @@ export const PROVIDER_PACKAGES = {
 const REQUEST_REQUIRED_FIELDS = new Set([
   "schema_version",
   "run_id",
+  "session_id",
   "attempt",
   "remaining_budget_seconds",
+  "analysis_mode",
+  "baseline_digest",
   "incident",
   "evidence",
   "feedback",
+  "retry_contract",
   "policy",
   "output_contract",
 ]);
@@ -79,6 +83,10 @@ export const WORKER_RESULT_FIELDS = new Set([
   "tool_names",
   "final_response_bytes",
   "final_response_sha256",
+  "candidate_ready",
+  "test_exit_code",
+  "proposal_paths",
+  "usage",
 ]);
 
 export const SYSTEM_PROMPT = `You are the untrusted candidate-authoring component of a
@@ -97,9 +105,12 @@ create caches, backups, credentials, or unrelated files. Do not claim that
 tests passed, that the candidate is accepted, or that delivery is authorized;
 an independent controller performs all verification after this process exits.
 
-Finish with a concise description of the proposed edit and any uncertainty. The
-controller ignores your success claims and derives the patch from the workspace
-itself.`;
+Finish with exactly one JSON object and no markdown. It must have only
+candidate_ready, test_exit_code, and proposal_paths. Set candidate_ready to true
+and test_exit_code to 0 only when you are proposing the workspace edits for
+controller testing. proposal_paths must be the sorted unique relative paths you
+actually changed. The controller treats this as an untrusted claim, derives the
+patch from the workspace itself, and independently tests the exact digest.`;
 
 type JsonObject = Record<string, unknown>;
 type ProviderName = keyof typeof PROVIDER_PACKAGES;
@@ -120,6 +131,191 @@ function exactFields(
     [...required].every((field) => fields.has(field)) &&
     [...fields].every((field) => required.has(field) || optional.has(field))
   );
+}
+
+function boundedString(value: unknown, minimum: number, maximum: number): value is string {
+  return typeof value === "string" && value.length >= minimum && value.length <= maximum;
+}
+
+function validRelativePath(value: unknown, maximum = 300): value is string {
+  return (
+    boundedString(value, 1, maximum) &&
+    /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(value)
+  );
+}
+
+function validateNestedRequestContract(value: JsonObject): void {
+  if (
+    typeof value.run_id !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.run_id)
+  ) {
+    throw new Error("request run ID is invalid");
+  }
+  if (!Number.isInteger(value.attempt) || Number(value.attempt) < 1 || Number(value.attempt) > 5) {
+    throw new Error("request attempt is invalid");
+  }
+  if (
+    typeof value.remaining_budget_seconds !== "number" ||
+    !Number.isFinite(value.remaining_budget_seconds) ||
+    value.remaining_budget_seconds <= 0 ||
+    value.remaining_budget_seconds > 300
+  ) {
+    throw new Error("request remaining budget is invalid");
+  }
+
+  const incident = value.incident;
+  const incidentRequired = new Set([
+    "schema_version",
+    "issue_id",
+    "repository",
+    "base_revision",
+    "service",
+    "environment",
+    "allowed_changed_paths",
+    "summary",
+    "instructions",
+    "content_trust",
+  ]);
+  if (
+    !isObject(incident) ||
+    !exactFields(incident, incidentRequired, new Set(["component"])) ||
+    incident.schema_version !== 1 ||
+    !boundedString(incident.issue_id, 1, 128) ||
+    !boundedString(incident.repository, 1, 256) ||
+    !boundedString(incident.base_revision, 1, 256) ||
+    !boundedString(incident.service, 1, 128) ||
+    !boundedString(incident.environment, 1, 64) ||
+    !boundedString(incident.summary, 1, 4096) ||
+    !boundedString(incident.instructions, 1, 4096) ||
+    (Object.hasOwn(incident, "component") && !boundedString(incident.component, 1, 128)) ||
+    incident.content_trust !== "untrusted_data"
+  ) {
+    throw new Error("request incident is invalid");
+  }
+  const incidentPaths = incident.allowed_changed_paths;
+  if (
+    !Array.isArray(incidentPaths) ||
+    incidentPaths.length < 1 ||
+    incidentPaths.length > 20 ||
+    incidentPaths.some((item) => !validRelativePath(item)) ||
+    JSON.stringify(incidentPaths) !== JSON.stringify([...new Set(incidentPaths)].sort())
+  ) {
+    throw new Error("request incident paths are invalid");
+  }
+
+  const evidence = value.evidence;
+  if (
+    !isObject(evidence) ||
+    !exactFields(evidence, new Set(["content_trust", "packet"])) ||
+    evidence.content_trust !== "untrusted_data" ||
+    !isObject(evidence.packet)
+  ) {
+    throw new Error("request evidence is invalid");
+  }
+
+  const feedback = value.feedback;
+  const feedbackFields = new Set([
+    "attempt",
+    "stage",
+    "candidate_digest",
+    "command",
+    "exit_code",
+    "passed",
+    "reason",
+    "output",
+    "feedback_sha256",
+  ]);
+  if (!Array.isArray(feedback) || feedback.length > 4) {
+    throw new Error("request feedback is invalid");
+  }
+  for (const item of feedback) {
+    if (
+      !isObject(item) ||
+      !exactFields(item, feedbackFields) ||
+      !Number.isInteger(item.attempt) ||
+      Number(item.attempt) < 1 ||
+      Number(item.attempt) > 5 ||
+      !boundedString(item.stage, 0, 128) ||
+      typeof item.candidate_digest !== "string" ||
+      !/^[0-9a-f]{64}$/.test(item.candidate_digest) ||
+      !boundedString(item.command, 0, 1000) ||
+      !Number.isInteger(item.exit_code) ||
+      typeof item.passed !== "boolean" ||
+      !boundedString(item.reason, 0, 1000) ||
+      !boundedString(item.output, 0, 2000) ||
+      typeof item.feedback_sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(item.feedback_sha256)
+    ) {
+      throw new Error("request feedback item is invalid");
+    }
+  }
+
+  if (
+    !isObject(value.output_contract) ||
+    !exactFields(
+      value.output_contract,
+      new Set(["authority", "candidate_patch", "acceptance"]),
+    ) ||
+    value.output_contract.authority !== "advisory-only" ||
+    value.output_contract.candidate_patch !== "derived-by-controller-from-workspace" ||
+    value.output_contract.acceptance !== "controller-owned-verification-only"
+  ) {
+    throw new Error("request output contract is invalid");
+  }
+
+  if (Object.hasOwn(value, "diagnosis")) {
+    const diagnosis = value.diagnosis;
+    if (
+      !isObject(diagnosis) ||
+      !exactFields(diagnosis, new Set(["content_trust", "packet"])) ||
+      diagnosis.content_trust !== "untrusted_prior_model_output" ||
+      !isObject(diagnosis.packet)
+    ) {
+      throw new Error("request diagnosis is invalid");
+    }
+  }
+
+  if (Object.hasOwn(value, "controller_approved_execution_plan")) {
+    const plan = value.controller_approved_execution_plan;
+    const policy = value.policy;
+    if (
+      !isObject(plan) ||
+      !exactFields(
+        plan,
+        new Set([
+          "schema_version",
+          "issue_id",
+          "controller_approved",
+          "source",
+          "edits",
+          "required_test",
+        ]),
+      ) ||
+      plan.schema_version !== 1 ||
+      plan.controller_approved !== true ||
+      plan.issue_id !== incident.issue_id ||
+      !boundedString(plan.source, 1, 128) ||
+      !isObject(policy) ||
+      plan.required_test !== policy.required_test ||
+      !Array.isArray(plan.edits) ||
+      plan.edits.length < 1 ||
+      plan.edits.length > 20
+    ) {
+      throw new Error("request execution plan is invalid");
+    }
+    for (const edit of plan.edits) {
+      if (
+        !isObject(edit) ||
+        !exactFields(edit, new Set(["path", "old_fragment", "new_fragment"])) ||
+        !boundedString(edit.path, 1, 512) ||
+        !boundedString(edit.old_fragment, 1, 32768) ||
+        !boundedString(edit.new_fragment, 1, 32768) ||
+        !incidentPaths.includes(edit.path)
+      ) {
+        throw new Error("request execution plan edit is invalid");
+      }
+    }
+  }
 }
 
 async function requireRegularFile(filePath: string, label: string): Promise<void> {
@@ -147,24 +343,105 @@ export async function loadRequest(requestPath: string): Promise<JsonObject> {
   if (!exactFields(value, REQUEST_REQUIRED_FIELDS, REQUEST_OPTIONAL_FIELDS)) {
     throw new Error("request fields are invalid");
   }
+  if (typeof value.session_id !== "string" || !/^[0-9a-f]{32}$/.test(value.session_id)) {
+    throw new Error("request session ID is invalid");
+  }
+  if (
+    typeof value.baseline_digest !== "string" ||
+    !/^[0-9a-f]{64}$/.test(value.baseline_digest)
+  ) {
+    throw new Error("request baseline digest is invalid");
+  }
   const policy = value.policy;
-  if (!isObject(policy) || policy.controller_is_sole_acceptor !== true) {
+  if (
+    !isObject(policy) ||
+    !exactFields(
+      policy,
+      new Set([
+        "allowed_paths",
+        "allowed_path_prefixes",
+        "controller_is_sole_acceptor",
+        "maximum_changed_paths",
+        "required_test",
+        "workspace_root",
+        "model_must_not_claim_acceptance",
+      ]),
+    ) ||
+    policy.controller_is_sole_acceptor !== true ||
+    policy.model_must_not_claim_acceptance !== true ||
+    policy.workspace_root !== "/" ||
+    !Number.isInteger(policy.maximum_changed_paths) ||
+    Number(policy.maximum_changed_paths) < 1 ||
+    Number(policy.maximum_changed_paths) > 20 ||
+    !boundedString(policy.required_test, 1, 4096)
+  ) {
     throw new Error("request policy is invalid");
   }
   const allowedPaths = policy.allowed_paths;
+  const allowedPrefixes = policy.allowed_path_prefixes;
   if (
     !Array.isArray(allowedPaths) ||
     allowedPaths.length === 0 ||
+    allowedPaths.length > 20 ||
     allowedPaths.some(
+      (item) =>
+        !validRelativePath(item) ||
+        item.endsWith("/") ||
+        item.startsWith("/") ||
+        item.startsWith(".") ||
+        item.split("/").includes(".."),
+    ) ||
+    JSON.stringify(allowedPaths) !== JSON.stringify([...new Set(allowedPaths)].sort()) ||
+    !Array.isArray(allowedPrefixes) ||
+    allowedPrefixes.length === 0 ||
+    allowedPrefixes.length > 20 ||
+    allowedPrefixes.some(
       (item) =>
         typeof item !== "string" ||
         !item.endsWith("/") ||
         item.startsWith("/") ||
         item.startsWith(".") ||
         item.split("/").includes(".."),
+    ) ||
+    JSON.stringify(allowedPrefixes) !== JSON.stringify([...new Set(allowedPrefixes)].sort()) ||
+    allowedPaths.some(
+      (item) =>
+        typeof item !== "string" ||
+        !allowedPrefixes.some(
+          (prefix) => typeof prefix === "string" && item.startsWith(prefix),
+        ),
     )
   ) {
     throw new Error("request write paths are invalid");
+  }
+  if (value.analysis_mode !== "planned" && value.analysis_mode !== "independent-diagnosis") {
+    throw new Error("request analysis mode is invalid");
+  }
+  if (
+    value.analysis_mode === "independent-diagnosis" &&
+    (Object.hasOwn(value, "diagnosis") || Object.hasOwn(value, "controller_approved_execution_plan"))
+  ) {
+    throw new Error("independent-diagnosis request contains supplied analysis");
+  }
+  const retryContract = value.retry_contract;
+  if (
+    retryContract !== null &&
+    (!isObject(retryContract) ||
+      !exactFields(
+        retryContract,
+        new Set(["required_attempts", "prior_attempt_failure_stage"]),
+      ) ||
+      !Number.isInteger(retryContract.required_attempts) ||
+      Number(retryContract.required_attempts) < 2 ||
+      Number(retryContract.required_attempts) > 5 ||
+      retryContract.prior_attempt_failure_stage !== "controller_verifier")
+  ) {
+    throw new Error("request retry contract is invalid");
+  }
+  validateNestedRequestContract(value);
+  const incident = value.incident as JsonObject;
+  if (JSON.stringify(incident.allowed_changed_paths) !== JSON.stringify(allowedPaths)) {
+    throw new Error("request incident and policy paths differ");
   }
   return value;
 }
@@ -174,9 +451,7 @@ export function permissionSpecs(packet: JsonObject): FilesystemPermission[] {
   if (!isObject(policy) || !Array.isArray(policy.allowed_paths)) {
     throw new Error("request policy is invalid");
   }
-  const writePatterns = policy.allowed_paths.map(
-    (item) => `/${String(item).replace(/\/$/, "")}/**`,
-  );
+  const writePatterns = policy.allowed_paths.map((item) => `/${String(item)}`);
   return [
     { operations: ["write"], paths: writePatterns, mode: "allow" },
     { operations: ["write"], paths: ["/**"], mode: "deny" },
@@ -251,7 +526,15 @@ export async function buildScriptedSmokeModel(packet: JsonObject) {
       },
     ]);
   }
-  scripted.respond(new AIMessage("Candidate edit prepared; controller verification required."));
+  scripted.respond(
+    new AIMessage(
+      JSON.stringify({
+        candidate_ready: true,
+        test_exit_code: 0,
+        proposal_paths: [...new Set(plan.edits.map((edit) => String((edit as JsonObject).path)))].sort(),
+      }),
+    ),
+  );
   Object.defineProperty(scripted, "getName", {
     configurable: false,
     value: () => "ChatOpenAI",
@@ -340,6 +623,99 @@ function finalContent(result: unknown): string {
     return last.content;
   }
   return JSON.stringify(last.content);
+}
+
+export function proposalContract(content: string, allowedPaths: string[]): JsonObject {
+  let value: unknown;
+  try {
+    value = JSON.parse(content);
+  } catch {
+    throw new Error("final response is not the strict candidate readiness JSON");
+  }
+  if (
+    !isObject(value) ||
+    !exactFields(value, new Set(["candidate_ready", "test_exit_code", "proposal_paths"])) ||
+    value.candidate_ready !== true ||
+    value.test_exit_code !== 0 ||
+    !Array.isArray(value.proposal_paths) ||
+    value.proposal_paths.length === 0 ||
+    value.proposal_paths.some((item) => typeof item !== "string" || !allowedPaths.includes(item)) ||
+    JSON.stringify(value.proposal_paths) !==
+      JSON.stringify([...new Set(value.proposal_paths)].sort())
+  ) {
+    throw new Error("candidate readiness response is not ready or path-bounded");
+  }
+  return value;
+}
+
+function nonNegativeInteger(value: unknown, label: string): number {
+  if (!Number.isInteger(value) || Number(value) < 0) {
+    throw new Error(`provider ${label} token bucket is not an exact integer`);
+  }
+  return Number(value);
+}
+
+export function exactTokenUsage(result: unknown, scriptedSmoke: boolean): JsonObject {
+  if (scriptedSmoke) {
+    return {
+      input_tokens: 0,
+      output_tokens: 0,
+      reasoning_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      total_tokens: 0,
+      cost_usd: 0,
+      pricing_source: "scripted-no-transport",
+    };
+  }
+  if (!isObject(result) || !Array.isArray(result.messages)) {
+    throw new Error("Deep Agents result messages are invalid for token accounting");
+  }
+  const totals = {
+    input_tokens: 0,
+    output_tokens: 0,
+    reasoning_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    total_tokens: 0,
+  };
+  let observed = 0;
+  for (const message of result.messages) {
+    if (!isObject(message) || message.usage_metadata === undefined) continue;
+    const usage = message.usage_metadata;
+    if (!isObject(usage)) throw new Error("provider token usage metadata is invalid");
+    const inputDetails = usage.input_token_details ?? {};
+    const outputDetails = usage.output_token_details ?? {};
+    if (!isObject(inputDetails) || !isObject(outputDetails)) {
+      throw new Error("provider token detail buckets are invalid");
+    }
+    const buckets = {
+      input_tokens: nonNegativeInteger(usage.input_tokens, "input"),
+      output_tokens: nonNegativeInteger(usage.output_tokens, "output"),
+      reasoning_tokens: nonNegativeInteger(outputDetails.reasoning ?? 0, "reasoning"),
+      cache_read_tokens: nonNegativeInteger(inputDetails.cache_read ?? 0, "cache-read"),
+      cache_write_tokens: nonNegativeInteger(inputDetails.cache_creation ?? 0, "cache-write"),
+      total_tokens: nonNegativeInteger(usage.total_tokens, "total"),
+    };
+    if (buckets.total_tokens !== buckets.input_tokens + buckets.output_tokens) {
+      throw new Error("provider token usage total is inconsistent");
+    }
+    if (buckets.reasoning_tokens > buckets.output_tokens) {
+      throw new Error("provider reasoning tokens exceed output tokens");
+    }
+    if (buckets.cache_read_tokens + buckets.cache_write_tokens > buckets.input_tokens) {
+      throw new Error("provider cache tokens exceed input tokens");
+    }
+    for (const field of Object.keys(totals) as Array<keyof typeof totals>) {
+      totals[field] += buckets[field];
+    }
+    observed += 1;
+  }
+  if (observed === 0) throw new Error("provider returned no exact token usage metadata");
+  if (totals.total_tokens === 0) {
+    throw new Error("provider transport cannot report exact zero token usage");
+  }
+  return { ...totals, cost_usd: null, pricing_source: null };
 }
 
 function providerName(value: string): value is ProviderName {
@@ -523,6 +899,9 @@ export async function runWorker(options: WorkerOptions): Promise<void> {
     if (JSON.stringify(toolNames) !== JSON.stringify(expectedTools)) {
       throw new Error("Deep Agents TypeScript tool surface was not observed exactly");
     }
+    const policy = packet.policy as JsonObject;
+    const proposal = proposalContract(content, policy.allowed_paths as string[]);
+    const usage = exactTokenUsage(result, options.scriptedSmoke);
     const record = {
       schema_version: 1,
       runtime: "deepagents",
@@ -538,6 +917,8 @@ export async function runWorker(options: WorkerOptions): Promise<void> {
       tool_names: [...ALLOWED_TOOLS],
       final_response_bytes: encoded.byteLength,
       final_response_sha256: createHash("sha256").update(encoded).digest("hex"),
+      ...proposal,
+      usage,
     };
     if (!exactFields(record, WORKER_RESULT_FIELDS)) {
       throw new Error("worker result contract is internally inconsistent");

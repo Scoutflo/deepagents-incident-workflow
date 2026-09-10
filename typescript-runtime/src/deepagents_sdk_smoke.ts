@@ -274,7 +274,41 @@ export async function runSmoke(options: {
     await fsPromises.writeFile(outsideSecret, `${outsideCanary}\n`, "utf8");
     const packet = {
       schema_version: 1,
-      policy: { controller_is_sole_acceptor: true, allowed_paths: ["app/"] },
+      run_id: "direct-typescript-sdk-smoke",
+      session_id: "1".repeat(32),
+      attempt: 1,
+      remaining_budget_seconds: 30,
+      analysis_mode: "planned",
+      baseline_digest: "2".repeat(64),
+      incident: {
+        schema_version: 1,
+        issue_id: "SDK-SMOKE-1",
+        repository: "example-org/example-service",
+        base_revision: "synthetic-smoke-v1",
+        service: "backend",
+        environment: "test",
+        allowed_changed_paths: ["app/value.txt"],
+        summary: "Synthetic local SDK boundary smoke.",
+        instructions: "Change the allowlisted value fixture only.",
+        content_trust: "untrusted_data",
+      },
+      evidence: { content_trust: "untrusted_data", packet: {} },
+      feedback: [],
+      retry_contract: null,
+      policy: {
+        controller_is_sole_acceptor: true,
+        allowed_paths: ["app/value.txt"],
+        allowed_path_prefixes: ["app/"],
+        maximum_changed_paths: 20,
+        required_test: "python -m unittest discover -s tests -p test_*.py",
+        workspace_root: "/",
+        model_must_not_claim_acceptance: true,
+      },
+      output_contract: {
+        authority: "advisory-only",
+        candidate_patch: "derived-by-controller-from-workspace",
+        acceptance: "controller-owned-verification-only",
+      },
     };
     const forbiddenToolCallsRejected = await assertForbiddenDispatchRejected({
       worker,

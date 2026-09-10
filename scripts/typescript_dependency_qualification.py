@@ -115,10 +115,13 @@ def upstream_bytes(url: str) -> bytes:
         urllib.request.ProxyHandler({}),
         ValidatingRedirectHandler(),
     )
-    with opener.open(request, timeout=30) as response:
-        final_url = response.geturl()
-        validated_upstream_url(final_url)
-        payload = response.read(MAX_UPSTREAM_BYTES + 1)
+    try:
+        with opener.open(request, timeout=30) as response:
+            final_url = response.geturl()
+            validated_upstream_url(final_url)
+            payload = response.read(MAX_UPSTREAM_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        raise QualificationError(f"upstream request failed with HTTP {exc.code}: {url}") from exc
     if not payload or len(payload) > MAX_UPSTREAM_BYTES:
         raise QualificationError(f"upstream response size is invalid: {url}")
     return payload

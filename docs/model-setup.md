@@ -62,7 +62,6 @@ Python:
 
 ```bash
 ./scripts/run-local.sh preflight \
-  --with-docker \
   --require-deepagents \
   --deepagents-python .deepagents-runtime/bin/python \
   --deepagents-provider openai
@@ -72,7 +71,6 @@ TypeScript:
 
 ```bash
 ./scripts/run-local.sh preflight \
-  --with-docker \
   --require-deepagents \
   --deepagents-language typescript \
   --deepagents-node node \
@@ -141,8 +139,8 @@ and trusted verification remain network-disabled.
   account. The project does not choose or provision models.
 - **Ollama connection failed:** confirm the local Ollama service is running and
   the named model is already present at the default local endpoint.
-- **Docker unavailable:** start Docker and rerun the preflight with
-  `--with-docker`.
+- **Docker unavailable:** start Docker and rerun the normal preflight. The pinned
+  candidate-test image is mandatory even when the optional service stack is not.
 
 Review the provider's processing, retention, regional, and billing terms before
 using non-synthetic input. A successful provider call does not bypass any

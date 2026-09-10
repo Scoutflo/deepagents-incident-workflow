@@ -2,6 +2,7 @@ import copy
 import importlib.util
 import tempfile
 import unittest
+import urllib.error
 import urllib.request
 from datetime import timedelta
 from pathlib import Path
@@ -245,6 +246,26 @@ class DependencyQualificationTests(unittest.TestCase):
                 redirected = handler.redirect_request(request, None, 302, "Found", {}, target)
                 self.assertIsNotNone(redirected)
                 self.assertIsNone(redirected.get_header("Authorization"))
+
+    def test_http_error_identifies_the_failed_upstream_url(self) -> None:
+        url = "https://docs.langchain.com/oss/python/deepagents/overview.md"
+        opener = mock.Mock()
+        http_error = urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        self.addCleanup(http_error.close)
+        opener.open.side_effect = http_error
+        with (
+            mock.patch.object(
+                qualification.urllib.request,
+                "build_opener",
+                return_value=opener,
+            ),
+            self.assertRaises(qualification.QualificationError) as raised,
+        ):
+            qualification._request_bytes(url)
+        self.assertEqual(
+            str(raised.exception),
+            f"upstream request failed with HTTP 404: {url}",
+        )
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@
   "base_revision": "fixture-base-v1",
   "service": "backend",
   "environment": "prod",
+  "allowed_changed_paths": ["app/subject.py"],
   "evidence_window_minutes": 10,
   "summary": "The supplied candidate never fully fixes subject normalization.",
   "instructions": "Attempt a bounded repair and stop when the controller refuses another attempt."

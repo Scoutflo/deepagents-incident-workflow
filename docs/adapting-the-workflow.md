@@ -16,7 +16,9 @@ generic documentation.
    threat-modeled verifier rather than broadening it to execute arbitrary code;
    keep assertions and the completion marker controller-owned.
 5. Add reviewed fixture patches for deterministic success and failure paths.
-6. Register the scenario in `fixtures/scenarios.json`.
+6. Register the scenario in `fixtures/scenarios.json`. A retry demonstration
+   should declare a trusted `retry_contract`; its pre-success candidates must
+   pass repository-visible tests and fail only the controller-owned verifier.
 7. Run it without a model before enabling the Deep Agents provider.
 
 Keep customer names, real identifiers, internal endpoints, credentials, and retained model sessions out of examples.

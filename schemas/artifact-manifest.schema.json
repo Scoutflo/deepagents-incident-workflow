@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/deepagents-incident-workflow/artifact-manifest.schema.json",
+  "title": "Final retained artifact manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "algorithm",
+    "sanitized_before_hashing",
+    "sanitized_artifacts",
+    "signing",
+    "files",
+    "internal_digests"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "algorithm": { "const": "sha256" },
+    "sanitized_before_hashing": { "const": true },
+    "sanitized_artifacts": {
+      "type": "array",
+      "maxItems": 0,
+      "uniqueItems": true,
+      "items": { "type": "string" }
+    },
+    "signing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": { "status": { "const": "deferred" } }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sha256", "bytes"],
+        "properties": {
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "bytes": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "internal_digests": { "type": "object" }
+  }
+}

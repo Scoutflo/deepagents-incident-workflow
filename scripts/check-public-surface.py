@@ -50,6 +50,9 @@ REQUIRED = {
     "docs/model-setup.md",
     "schemas/deepagents-request.schema.json",
     "schemas/deepagents-worker-result.schema.json",
+    "schemas/candidate-readiness.schema.json",
+    "schemas/artifact-manifest.schema.json",
+    "schemas/incident.schema.json",
     "schemas/workflow.schema.json",
     "requirements/deepagents-py311-universal.lock",
     "requirements/deepagents-py312-universal.lock",
@@ -245,14 +248,25 @@ def main() -> int:
         result_schema = json.loads(
             (ROOT / "schemas" / "deepagents-worker-result.schema.json").read_text()
         )
+        readiness_schema = json.loads(
+            (ROOT / "schemas" / "candidate-readiness.schema.json").read_text()
+        )
+        manifest_schema = json.loads(
+            (ROOT / "schemas" / "artifact-manifest.schema.json").read_text()
+        )
+        incident_schema = json.loads((ROOT / "schemas" / "incident.schema.json").read_text())
         expected_request_required = {
             "schema_version",
             "run_id",
+            "session_id",
             "attempt",
             "remaining_budget_seconds",
+            "analysis_mode",
+            "baseline_digest",
             "incident",
             "evidence",
             "feedback",
+            "retry_contract",
             "policy",
             "output_contract",
         }
@@ -272,6 +286,10 @@ def main() -> int:
             "tool_names",
             "final_response_bytes",
             "final_response_sha256",
+            "candidate_ready",
+            "test_exit_code",
+            "proposal_paths",
+            "usage",
         }
         if request_schema.get("additionalProperties") is not False:
             issues.append("Deep Agents request schema must reject additional properties")
@@ -287,6 +305,43 @@ def main() -> int:
             issues.append("Deep Agents worker-result schema required fields are out of sync")
         if set(result_schema.get("properties", {})) != expected_result_fields:
             issues.append("Deep Agents worker-result schema properties are out of sync")
+        expected_readiness_fields = {
+            "candidate_ready",
+            "test_exit_code",
+            "proposal_paths",
+            "candidate_digest",
+            "controller_is_authoritative",
+        }
+        if (
+            readiness_schema.get("additionalProperties") is not False
+            or set(readiness_schema.get("required", [])) != expected_readiness_fields
+            or set(readiness_schema.get("properties", {})) != expected_readiness_fields
+        ):
+            issues.append("candidate-readiness schema fields are out of sync")
+        expected_manifest_fields = {
+            "schema_version",
+            "algorithm",
+            "sanitized_before_hashing",
+            "sanitized_artifacts",
+            "signing",
+            "files",
+            "internal_digests",
+        }
+        if (
+            manifest_schema.get("additionalProperties") is not False
+            or set(manifest_schema.get("required", [])) != expected_manifest_fields
+            or set(manifest_schema.get("properties", {})) != expected_manifest_fields
+            or manifest_schema["properties"]["sanitized_artifacts"].get("type") != "array"
+            or manifest_schema["properties"]["sanitized_artifacts"].get("maxItems") != 0
+            or manifest_schema["properties"]["sanitized_artifacts"].get("uniqueItems") is not True
+        ):
+            issues.append("artifact-manifest schema fields are out of sync")
+        if (
+            incident_schema.get("additionalProperties") is not False
+            or incident_schema.get("properties", {}).get("data_classification", {}).get("const")
+            != "synthetic-only"
+        ):
+            issues.append("incident schema data-classification policy is out of sync")
     except (TypeError, json.JSONDecodeError, OSError) as exc:
         issues.append(f"Deep Agents worker schema check failed: {type(exc).__name__}")
 

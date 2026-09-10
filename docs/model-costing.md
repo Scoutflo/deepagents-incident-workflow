@@ -120,21 +120,28 @@ token-based unless the selected provider contract says otherwise.
 
 The public repository's deterministic fixture runs use the fixture provider or a
 local scripted provider. They do not make paid model requests and therefore have
-no billable model token usage.
+exact zero billable token usage. That zero applies only to a completed
+`fixture-no-transport` or `scripted-no-transport` attempt.
 
-A private customer qualification may run a real model. If that run predates
-token/cost capture, its retained execution evidence can still prove model,
-session, attempt count, tool calls, timings, patch, tests, and cleanup, but it
-cannot prove exact billable token cost.
+Current Python and TypeScript workers retain exact per-attempt provider counters
+for input, output, reasoning, cache-read, cache-write, and total tokens. The
+controller verifies each bucket, requires reasoning to be a subset of output,
+binds no-transport zeroes to the fixture or scripted route, rejects an all-zero
+real-provider attempt, and recomputes the run aggregate from retained attempts.
 
-Exact billable tokens and exact provider cost were **not retained** for this
-kind of historical run unless the run artifact includes provider usage:
+Those counters do not by themselves establish a dollar cost. Until a reviewed
+rate card or invoice is linked, real-provider `cost_usd` and `pricing_source`
+remain `null`; they are never rendered as zero. Historical artifacts created
+before this contract may still lack exact counters and must be described as
+unavailable rather than estimated from timing or transcript length.
 
 - `input_tokens`
 - `output_tokens`
-- `cached_input_tokens` or `cache_read_tokens`
+- `reasoning_tokens`
+- `cache_read_tokens`
 - `cache_write_tokens`
-- `actual_cost_usd` or provider invoice ID
+- `total_tokens`
+- a reviewed pricing source or provider invoice ID for dollar cost
 
 Therefore exact historical cost cannot be reconstructed from local run timing or
 chat transcript text alone. Any dollar number for such a run is an estimate
@@ -142,32 +149,26 @@ unless it is backed by provider usage counters or billing export.
 
 ## What to capture in the next metered run
 
-Every real-model qualification run should retain a cost packet:
+Every real-model qualification run retains this usage shape per attempt and in
+aggregate:
 
 ```json
 {
-  "schema_version": 1,
-  "run_id": "example-run-id",
-  "session_id": "example-session-id",
-  "provider": "provider-id",
-  "model": "model-id",
-  "api_call_count": 0,
-  "input_tokens": 0,
-  "cached_input_tokens": 0,
+  "input_tokens": 1200,
+  "output_tokens": 300,
+  "reasoning_tokens": 100,
+  "cache_read_tokens": 200,
   "cache_write_tokens": 0,
-  "output_tokens": 0,
-  "reasoning_tokens": 0,
-  "estimated_cost_usd": 0.0,
-  "actual_cost_usd": null,
-  "pricing_source": "provider pricing page or invoice export",
-  "pricing_checked_at": "YYYY-MM-DD",
-  "notes": "Actual cost must come from provider usage when available."
+  "total_tokens": 1500,
+  "cost_usd": null,
+  "pricing_source": null
 }
 ```
 
 Acceptance rule for cost reporting:
 
-- If provider usage fields are present, report exact tokens and calculated cost.
+- If provider usage fields are present, report exact tokens. Calculate cost only
+  after linking a reviewed rate card.
 - If only provider invoice or Azure/OpenAI billing export is present, report the
   invoice-backed actual cost and mark token split as unavailable.
 - If neither usage nor invoice data exists, do not quote an exact historical
@@ -178,13 +179,12 @@ Acceptance rule for cost reporting:
 Use this wording until a metered qualification run is available:
 
 ```text
-We have exact execution evidence for the current local POC, but the retained
-Deep Agents artifact did not capture provider token counters. I do not want to give
-you a guessed daily cost.
+We have exact token counters for runs created under the current worker contract.
+Older retained artifacts may not have them. We do not turn unknown pricing into
+a zero-dollar claim.
 
-For the next qualification run, we will retain input/output/cache token counts
-and compute exact per-run model cost against the selected provider rate card.
-Then the daily cost is:
+For a live qualification, we will link the retained token buckets to the
+approved provider rate card or invoice. Then the daily cost is:
 
   incidents per day × measured cost per incident + worker/connector overhead
 

@@ -6,7 +6,7 @@ Contributions that improve deterministic policy, isolation, verification, portab
 
 1. Create a focused branch.
 2. Keep all examples synthetic and free of customer or provider credentials.
-3. Run `./scripts/run-local.sh preflight --with-docker` when Docker is available.
+3. Run `./scripts/run-local.sh preflight`; the pinned candidate-test image is mandatory.
 4. Run `./scripts/run-local.sh test`.
 5. For TypeScript runtime changes, run
    `python3 -I scripts/typescript_dependency_qualification.py`,

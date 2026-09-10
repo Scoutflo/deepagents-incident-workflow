@@ -3,6 +3,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -167,6 +168,26 @@ class TypeScriptDependencyQualificationTests(unittest.TestCase):
         self.assertIs(build_opener.call_args.args[0], proxy_handler)
         self.assertIsInstance(
             build_opener.call_args.args[1], qualification.ValidatingRedirectHandler
+        )
+
+    def test_http_error_identifies_the_failed_upstream_url(self) -> None:
+        url = "https://docs.langchain.com/oss/javascript/deepagents/overview.md"
+        opener = mock.Mock()
+        http_error = urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        self.addCleanup(http_error.close)
+        opener.open.side_effect = http_error
+        with (
+            mock.patch.object(
+                qualification.urllib.request,
+                "build_opener",
+                return_value=opener,
+            ),
+            self.assertRaises(qualification.QualificationError) as raised,
+        ):
+            qualification.upstream_bytes(url)
+        self.assertEqual(
+            str(raised.exception),
+            f"upstream request failed with HTTP 404: {url}",
         )
 
 

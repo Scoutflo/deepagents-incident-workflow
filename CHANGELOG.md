@@ -17,8 +17,10 @@
   interception before SDK imports with fetch, socket, and DNS coverage, and
   added a scheduled live production npm advisory check.
 - Documented why the direct SDK is the supported integration and kept the
-  optional `deepagents-code==0.1.65` lane disabled because the current CLI
+  optional `deepagents-code==0.1.68` lane disabled because the current CLI
   cannot satisfy the complete ambient-state and network-isolation contract.
+- Added the failing official URL and HTTP status to upstream qualification
+  errors without changing the allowlist, proxy, redirect, or evidence policy.
 - Added public model-provider setup and offline credential-presence preflight
   guidance without storing or printing secret values.
 - Removed dated research, continuation, and internal planning documents from

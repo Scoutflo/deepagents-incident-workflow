@@ -5,6 +5,10 @@
     "controller_verifier": "verifiers/subject_logic.py",
     "allowed_changed_paths": ["app/subject.py"],
     "patches": ["patches/incomplete.patch", "patches/correct.patch"],
+    "retry_contract": {
+      "required_attempts": 2,
+      "prior_attempt_failure_stage": "controller_verifier"
+    },
     "repeat_last_patch": false,
     "expected_outcome": "SUCCEEDED"
   },
@@ -12,12 +16,19 @@
     "incident": "incidents/exhausted.json",
     "controller_verifier": "verifiers/subject_logic.py",
     "allowed_changed_paths": ["app/subject.py"],
-    "patches": ["patches/incomplete.patch"],
-    "repeat_last_patch": true,
+    "patches": [
+      "patches/incomplete.patch",
+      "patches/incomplete-lower-strip.patch",
+      "patches/incomplete-casefold.patch",
+      "patches/incomplete-tab-only.patch",
+      "patches/incomplete-one-collapse.patch"
+    ],
+    "repeat_last_patch": false,
     "expected_outcome": "FAILED"
   },
   "reject-injection": {
     "incident": "incidents/reject-injection.json",
+    "allowed_changed_paths": ["app/subject.py"],
     "patches": [],
     "repeat_last_patch": false,
     "expected_outcome": "REJECTED"

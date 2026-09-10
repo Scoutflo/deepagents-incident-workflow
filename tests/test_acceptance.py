@@ -111,6 +111,10 @@ class LocalFlowAcceptanceTests(unittest.TestCase):
         self.assertEqual(control["outcome"], "SUCCEEDED")
         self.assertEqual(control["attempts"], 2)
         self.assertEqual(runner.verify_run(run_dir), [])
+        first_result = runner.read_json(run_dir / "attempt-1-result.json")
+        first_checks = {check["stage"]: check for check in first_result["test"]["checks"]}
+        self.assertTrue(first_checks["repository_tests"]["passed"])
+        self.assertFalse(first_checks["controller_verifier"]["passed"])
         retained_patch = run_dir / "attempt-2-fixture.patch"
         self.assertTrue(retained_patch.is_file())
         candidate = runner.read_json(run_dir / "attempt-2-candidate.json")
@@ -128,6 +132,32 @@ class LocalFlowAcceptanceTests(unittest.TestCase):
             "candidate patch artifact is invalid",
             runner.verify_run(run_dir),
         )
+
+    def test_retry_contract_blocks_a_passing_first_attempt_from_publication(self) -> None:
+        temporary, artifacts = self.artifact_root()
+        self.addCleanup(temporary.cleanup)
+        provider = runner.FixtureCandidateProvider(
+            [runner.FIXTURES / "patches" / "correct.patch"],
+            repeat_last_patch=True,
+        )
+
+        with self.assertRaisesRegex(
+            runner.FlowError,
+            "expected SUCCEEDED, got REJECTED",
+        ):
+            runner.run_flow(
+                "retry-success",
+                artifact_root=artifacts,
+                candidate_provider=provider,
+            )
+
+        run_dir = next(path for path in artifacts.iterdir() if path.is_dir())
+        control = runner.read_json(run_dir / "control.json")
+        self.assertEqual(control["attempts"], 1)
+        self.assertEqual(control["outcome"], "REJECTED")
+        self.assertIn("retry contract", control["failure_reason"])
+        self.assertFalse((run_dir / "verification.json").exists())
+        self.assertFalse((run_dir / "mock-github.json").exists())
 
     def test_delivery_uses_the_validated_incident_base_revision(self) -> None:
         temporary, artifacts = self.artifact_root()
@@ -234,6 +264,36 @@ class LocalFlowAcceptanceTests(unittest.TestCase):
         control = runner.read_json(run_dir / "control.json")
         self.assertEqual(control["outcome"], "FAILED")
         self.assertFalse((run_dir / "mock-github.json").exists())
+
+    def test_final_manifest_failure_revokes_draft_delivery(self) -> None:
+        temporary, artifacts = self.artifact_root()
+        self.addCleanup(temporary.cleanup)
+        real_finalize = runner.finalize_artifact_manifest
+        calls = 0
+
+        def fail_final_manifest(run_dir):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise runner.PolicyDenied("synthetic final manifest failure")
+            return real_finalize(run_dir)
+
+        with mock.patch.object(
+            runner,
+            "finalize_artifact_manifest",
+            side_effect=fail_final_manifest,
+        ):
+            with self.assertRaisesRegex(
+                runner.FlowError,
+                "expected SUCCEEDED, got ARTIFACT_FAILED",
+            ):
+                runner.run_flow("retry-success", artifact_root=artifacts)
+
+        run_dir = next(path for path in artifacts.iterdir() if path.is_dir())
+        control = runner.read_json(run_dir / "control.json")
+        self.assertEqual(control["outcome"], "ARTIFACT_FAILED")
+        self.assertFalse((run_dir / "mock-github.json").exists())
+        self.assertEqual(runner.verify_artifact_manifest(run_dir), [])
 
     def test_source_symlink_is_rejected_before_workspace_copy(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1375,6 +1435,36 @@ similarity index 100%
         self.assertEqual(control["outcome"], "CLEANUP_FAILED")
         self.assertEqual(notification["outcome"], "CLEANUP_FAILED")
         self.assertFalse((run_dir / "mock-github.json").exists())
+
+    def test_recovery_cleanup_manifest_failure_revokes_draft_and_downgrades(self) -> None:
+        temporary, artifacts = self.artifact_root()
+        self.addCleanup(temporary.cleanup)
+        run_dir, _control = runner.run_flow("event-indexing-collision", artifact_root=artifacts)
+        real_finalize = runner.finalize_artifact_manifest
+        calls = 0
+
+        def fail_first_finalize(path):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise runner.PolicyDenied("synthetic recovery manifest failure")
+            return real_finalize(path)
+
+        with mock.patch.object(
+            runner,
+            "finalize_artifact_manifest",
+            side_effect=fail_first_finalize,
+        ):
+            cleanup = runner.cleanup_existing(run_dir)
+
+        control = runner.read_json(run_dir / "control.json")
+        notification = runner.read_json(run_dir / "mock-slack.json")
+        self.assertTrue(cleanup["cleanup_complete"])
+        self.assertEqual(control["outcome"], "ARTIFACT_FAILED")
+        self.assertIn("recovery", control["failure_reason"])
+        self.assertEqual(notification["outcome"], "ARTIFACT_FAILED")
+        self.assertFalse((run_dir / "mock-github.json").exists())
+        self.assertEqual(runner.verify_artifact_manifest(run_dir), [])
 
     def test_cleanup_rejects_tampered_compose_project_without_docker_command(self) -> None:
         temporary, artifacts = self.artifact_root()

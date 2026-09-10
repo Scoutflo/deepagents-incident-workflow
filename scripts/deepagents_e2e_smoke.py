@@ -15,6 +15,9 @@ from typing import Any
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 RUNNER_PATH = PACKAGE_ROOT / "scripts" / "runner.py"
 ARTIFACTS = PACKAGE_ROOT / "artifacts"
+SMOKE_SCENARIO = "event-indexing-collision"
+SMOKE_MAX_ATTEMPTS = 1
+SMOKE_PROPOSAL_PATHS = ["app/idempotency.py", "app/search_documents.py"]
 
 
 def _load_runner() -> Any:
@@ -51,9 +54,9 @@ def run_smoke(
     provider = runner.DeepAgentsCandidateProvider(**provider_options)
     with tempfile.TemporaryDirectory(prefix="daiw-e2e-sdk-") as temporary:
         run_dir, control = runner.run_flow(
-            "retry-success",
+            SMOKE_SCENARIO,
             budget_seconds=120,
-            max_attempts=1,
+            max_attempts=SMOKE_MAX_ATTEMPTS,
             artifact_root=Path(temporary),
             candidate_provider=provider,
         )
@@ -71,6 +74,11 @@ def run_smoke(
             and execution.get("model_transport") == "scripted-no-transport"
             and worker_result.get("network_attempts") == 0
             and worker_result.get("tool_names") == list(runner.DEEPAGENTS_ALLOWED_FILESYSTEM_TOOLS)
+            and worker_result.get("candidate_ready") is True
+            and worker_result.get("test_exit_code") == 0
+            and worker_result.get("proposal_paths") == SMOKE_PROPOSAL_PATHS
+            and worker_result.get("usage") == runner.zero_token_usage("scripted-no-transport")
+            and control.get("usage") == runner.zero_token_usage("scripted-no-transport")
         )
         record = {
             "schema_version": 1,
@@ -78,7 +86,7 @@ def run_smoke(
             "runtime": "deepagents-controller-e2e",
             "sdk_language": sdk_language,
             "runtime_version": runner.DEEPAGENTS_SDK_VERSIONS[sdk_language],
-            "scenario": "retry-success",
+            "scenario": SMOKE_SCENARIO,
             "candidate_source": control.get("candidate_source"),
             "attempts": control.get("attempts"),
             "outcome": control.get("outcome"),
@@ -86,6 +94,10 @@ def run_smoke(
             "model_transport": worker_result.get("model_transport"),
             "network_attempts": worker_result.get("network_attempts"),
             "exact_tools": worker_result.get("tool_names"),
+            "candidate_ready": worker_result.get("candidate_ready"),
+            "test_exit_code": worker_result.get("test_exit_code"),
+            "proposal_paths": worker_result.get("proposal_paths"),
+            "usage": worker_result.get("usage"),
             "controller_verification_passed": not issues,
             "cleanup_complete": control.get("cleanup_complete") is True,
             "passed": passed,

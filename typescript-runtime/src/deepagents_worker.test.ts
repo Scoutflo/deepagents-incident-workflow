@@ -14,9 +14,11 @@ import {
   FORBIDDEN_TOOLS,
   buildBoundedAgent,
   buildProviderModel,
+  exactTokenUsage,
   installNetworkDeny,
   loadRequest,
   permissionSpecs,
+  proposalContract,
   requireExactToolNames,
 } from "./deepagents_worker.js";
 
@@ -24,16 +26,40 @@ function requestPacket(): Record<string, unknown> {
   return {
     schema_version: 1,
     run_id: "typescript-unit-test",
+    session_id: "1".repeat(32),
     attempt: 1,
     remaining_budget_seconds: 30,
-    incident: {},
-    evidence: {},
-    feedback: [],
-    policy: {
-      allowed_paths: ["app/"],
-      controller_is_sole_acceptor: true,
+    analysis_mode: "planned",
+    baseline_digest: "2".repeat(64),
+    incident: {
+      schema_version: 1,
+      issue_id: "TS-TEST-1",
+      repository: "example-org/example-service",
+      base_revision: "synthetic-v1",
+      service: "backend",
+      environment: "test",
+      allowed_changed_paths: ["app/subject.py"],
+      summary: "Synthetic request contract test.",
+      instructions: "Edit only the allowlisted fixture.",
+      content_trust: "untrusted_data",
     },
-    output_contract: {},
+    evidence: { content_trust: "untrusted_data", packet: {} },
+    feedback: [],
+    retry_contract: null,
+    policy: {
+      allowed_paths: ["app/subject.py"],
+      allowed_path_prefixes: ["app/"],
+      controller_is_sole_acceptor: true,
+      maximum_changed_paths: 20,
+      required_test: "python -m unittest discover -s tests -p test_*.py",
+      workspace_root: "/",
+      model_must_not_claim_acceptance: true,
+    },
+    output_contract: {
+      authority: "advisory-only",
+      candidate_patch: "derived-by-controller-from-workspace",
+      acceptance: "controller-owned-verification-only",
+    },
   };
 }
 
@@ -126,7 +152,7 @@ test("rejects forbidden tool calls at the controller dispatch boundary", async (
 
 test("uses first-match allow rules followed by deny-all rules", () => {
   assert.deepEqual(permissionSpecs(requestPacket()), [
-    { operations: ["write"], paths: ["/app/**"], mode: "allow" },
+    { operations: ["write"], paths: ["/app/subject.py"], mode: "allow" },
     { operations: ["write"], paths: ["/**"], mode: "deny" },
     { operations: ["read"], paths: ["/**"], mode: "allow" },
     { operations: ["read"], paths: ["/**"], mode: "deny" },
@@ -246,9 +272,13 @@ test("accepts only the strict controller request fields", async () => {
 test("rejects unsafe write prefixes", async () => {
   const temporary = await fsPromises.mkdtemp(path.join(os.tmpdir(), "daiw-ts-path-test-"));
   try {
-    for (const [index, value] of [["/app/"], ["../app/"], [".hidden/"], []].entries()) {
+    for (const [index, value] of [["/app/x.py"], ["../app/x.py"], [".hidden/x.py"], []].entries()) {
       const packet = requestPacket();
-      packet.policy = { controller_is_sole_acceptor: true, allowed_paths: value };
+      packet.policy = {
+        ...(packet.policy as Record<string, unknown>),
+        allowed_paths: value,
+        allowed_path_prefixes: ["app/"],
+      };
       const requestPath = path.join(temporary, `unsafe-${index}.json`);
       await fsPromises.writeFile(requestPath, JSON.stringify(packet), "utf8");
       await assert.rejects(loadRequest(requestPath), /request write paths are invalid/);
@@ -256,4 +286,174 @@ test("rejects unsafe write prefixes", async () => {
   } finally {
     await fsPromises.rm(temporary, { recursive: true, force: true });
   }
+});
+
+test("rejects malformed retry contracts", async () => {
+  const temporary = await fsPromises.mkdtemp(path.join(os.tmpdir(), "daiw-ts-retry-test-"));
+  try {
+    const packet = requestPacket();
+    packet.retry_contract = {
+      required_attempts: true,
+      prior_attempt_failure_stage: "controller_verifier",
+    };
+    const requestPath = path.join(temporary, "invalid-retry.json");
+    await fsPromises.writeFile(requestPath, JSON.stringify(packet), "utf8");
+    await assert.rejects(loadRequest(requestPath), /request retry contract is invalid/);
+  } finally {
+    await fsPromises.rm(temporary, { recursive: true, force: true });
+  }
+});
+
+test("rejects malformed scalar and nested request contracts", async () => {
+  const temporary = await fsPromises.mkdtemp(path.join(os.tmpdir(), "daiw-ts-contract-test-"));
+  try {
+    const base = requestPacket();
+    const policy = base.policy as Record<string, unknown>;
+    const { workspace_root: _removed, ...incompletePolicy } = policy;
+    const invalidPackets: Array<[string, Record<string, unknown>]> = [
+      ["run ID", { ...base, run_id: "" }],
+      ["attempt", { ...base, attempt: true }],
+      ["remaining budget", { ...base, remaining_budget_seconds: 0 }],
+      ["incident", { ...base, incident: {} }],
+      ["evidence", { ...base, evidence: {} }],
+      ["output contract", { ...base, output_contract: {} }],
+      ["policy", { ...base, policy: incompletePolicy }],
+    ];
+    for (const [label, packet] of invalidPackets) {
+      const requestPath = path.join(temporary, `${label.replaceAll(" ", "-")}.json`);
+      await fsPromises.writeFile(requestPath, JSON.stringify(packet), "utf8");
+      await assert.rejects(loadRequest(requestPath), new RegExp(`request ${label} is invalid`));
+    }
+  } finally {
+    await fsPromises.rm(temporary, { recursive: true, force: true });
+  }
+});
+
+test("requires the exact untrusted readiness claim", () => {
+  assert.deepEqual(
+    proposalContract(
+      JSON.stringify({
+        candidate_ready: true,
+        test_exit_code: 0,
+        proposal_paths: ["app/subject.py"],
+      }),
+      ["app/subject.py"],
+    ),
+    {
+      candidate_ready: true,
+      test_exit_code: 0,
+      proposal_paths: ["app/subject.py"],
+    },
+  );
+  assert.throws(
+    () =>
+      proposalContract(
+        JSON.stringify({
+          candidate_ready: true,
+          test_exit_code: 0,
+          proposal_paths: ["app/other.py"],
+        }),
+        ["app/subject.py"],
+      ),
+    /path-bounded/,
+  );
+  assert.throws(
+    () =>
+      proposalContract(
+        JSON.stringify({
+          candidate_ready: true,
+          test_exit_code: false,
+          proposal_paths: ["app/subject.py"],
+        }),
+        ["app/subject.py"],
+      ),
+    /path-bounded/,
+  );
+});
+
+test("accounts exact token buckets and keeps unknown cost null", () => {
+  assert.deepEqual(
+    exactTokenUsage(
+      {
+        messages: [
+          {
+            usage_metadata: {
+              input_tokens: 8,
+              output_tokens: 5,
+              total_tokens: 13,
+              input_token_details: { cache_read: 3, cache_creation: 2 },
+              output_token_details: { reasoning: 4 },
+            },
+          },
+        ],
+      },
+      false,
+    ),
+    {
+      input_tokens: 8,
+      output_tokens: 5,
+      reasoning_tokens: 4,
+      cache_read_tokens: 3,
+      cache_write_tokens: 2,
+      total_tokens: 13,
+      cost_usd: null,
+      pricing_source: null,
+    },
+  );
+  assert.throws(
+    () =>
+      exactTokenUsage(
+        {
+          messages: [
+            {
+              usage_metadata: {
+                input_tokens: 1,
+                output_tokens: 1,
+                total_tokens: 2,
+                output_token_details: { reasoning: 2 },
+              },
+            },
+          ],
+        },
+        false,
+      ),
+    /reasoning tokens exceed output/,
+  );
+  assert.throws(
+    () =>
+      exactTokenUsage(
+        {
+          messages: [
+            {
+              usage_metadata: {
+                input_tokens: 4,
+                output_tokens: 1,
+                total_tokens: 5,
+                input_token_details: { cache_read: 3, cache_creation: 2 },
+              },
+            },
+          ],
+        },
+        false,
+      ),
+    /cache tokens exceed input/,
+  );
+  assert.throws(
+    () =>
+      exactTokenUsage(
+        {
+          messages: [
+            {
+              usage_metadata: {
+                input_tokens: 0,
+                output_tokens: 0,
+                total_tokens: 0,
+              },
+            },
+          ],
+        },
+        false,
+      ),
+    /cannot report exact zero/,
+  );
 });
