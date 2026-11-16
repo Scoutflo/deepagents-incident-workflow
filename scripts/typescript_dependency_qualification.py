@@ -31,28 +31,29 @@ ALLOWED_LICENSES = {"Apache-2.0", "ISC", "MIT", "Unlicense"}
 ALLOWED_UPSTREAM_HOSTS = {"api.github.com", "docs.langchain.com", "registry.npmjs.org"}
 MAX_UPSTREAM_BYTES = 2 * 1024 * 1024
 EXPECTED_DEPENDENCIES = {
-    "@langchain/anthropic": "1.5.8",
-    "@langchain/core": "1.2.9",
-    "@langchain/google-genai": "2.3.0",
-    "@langchain/langgraph": "1.4.13",
-    "@langchain/langgraph-checkpoint": "1.1.5",
-    "@langchain/langgraph-sdk": "1.10.0",
+    "@langchain/anthropic": "1.6.5",
+    "@langchain/core": "1.4.1",
+    "@langchain/google-genai": "2.3.6",
+    "@langchain/langgraph": "1.7.4",
+    "@langchain/langgraph-checkpoint": "1.2.2",
+    "@langchain/langgraph-sdk": "1.16.0",
     "@langchain/ollama": "1.3.0",
-    "@langchain/openai": "1.5.10",
-    "deepagents": "1.13.2",
-    "langchain": "1.5.10",
-    "langsmith": "0.9.0",
+    "@langchain/openai": "1.8.4",
+    "deepagents": "1.16.5",
+    "langchain": "1.6.6",
+    "langsmith": "0.12.0",
 }
-EXPECTED_DEV_DEPENDENCIES = {"@types/node": "22.20.1", "typescript": "7.0.2"}
+EXPECTED_DEV_DEPENDENCIES = {"@types/node": "22.20.5", "typescript": "7.0.2"}
 EXPECTED_SOURCE = {
     "repository": "https://github.com/langchain-ai/deepagentsjs",
-    "tag": "refs/tags/deepagents@1.13.2",
-    "tag_object": "23a1c36587d0b462dd4a93ec8727c523f024a87d",
-    "commit": "b13a9966d04174e718108452cccf7e6b3231653b",
-    "tarball": "https://registry.npmjs.org/deepagents/-/deepagents-1.13.2.tgz",
+    "tag": "refs/tags/deepagents@1.16.5",
+    "tag_target_type": "commit",
+    "tag_target": "8dfe78a50ba2f346ec0782e7d259656d3b3d60ca",
+    "commit": "8dfe78a50ba2f346ec0782e7d259656d3b3d60ca",
+    "tarball": "https://registry.npmjs.org/deepagents/-/deepagents-1.16.5.tgz",
     "integrity": (
-        "sha512-OMm+Ark4yaICZhGqC9kYkIx5vw5eH+GqIhzX1PAMmYhdxK5XeBTyn4pdfo1fK"
-        "rBj2X/8GEg6TPnKS2jORLqJAQ=="
+        "sha512-b8Nu8D7LSkO0o6wXJZF9NRG6uKNIoHTiWjqzMWCk8+8GwbZbaL5/71VTfNRhs"
+        "zVr+XOIbVRaJU1fx+x82/yzjw=="
     ),
 }
 
@@ -442,6 +443,36 @@ def validate_online_npm_audit(evidence: dict[str, Any]) -> int:
     return vulnerability_total
 
 
+def validate_source_tag() -> None:
+    """Bind annotated or lightweight upstream tags to the reviewed commit."""
+    encoded_tag = urllib.parse.quote(EXPECTED_SOURCE["tag"].removeprefix("refs/tags/"), safe="")
+    tag_ref = upstream_json(
+        "https://api.github.com/repos/langchain-ai/deepagentsjs/git/ref/tags/" + encoded_tag
+    )
+    tag_object = tag_ref.get("object")
+    if (
+        not isinstance(tag_object, dict)
+        or tag_object.get("type") not in {"commit", "tag"}
+        or tag_object.get("type") != EXPECTED_SOURCE["tag_target_type"]
+        or tag_object.get("sha") != EXPECTED_SOURCE["tag_target"]
+    ):
+        raise QualificationError("Deep Agents TypeScript source tag object drifted")
+    if tag_object["type"] == "tag":
+        tag = upstream_json(
+            "https://api.github.com/repos/langchain-ai/deepagentsjs/git/tags/"
+            + EXPECTED_SOURCE["tag_target"]
+        )
+        target = tag.get("object")
+        if (
+            not isinstance(target, dict)
+            or target.get("type") != "commit"
+            or target.get("sha") != EXPECTED_SOURCE["commit"]
+        ):
+            raise QualificationError("Deep Agents TypeScript source tag commit drifted")
+    elif tag_object["sha"] != EXPECTED_SOURCE["commit"]:
+        raise QualificationError("Deep Agents TypeScript lightweight tag commit drifted")
+
+
 def validate_online() -> dict[str, Any]:
     evidence = read_json(EVIDENCE)
     # A newer package release must not prevent detection of an advisory against
@@ -464,28 +495,7 @@ def validate_online() -> dict[str, Any]:
             ):
                 raise QualificationError("published Deep Agents tarball metadata drifted")
 
-    encoded_tag = urllib.parse.quote(EXPECTED_SOURCE["tag"].removeprefix("refs/tags/"), safe="")
-    tag_ref = upstream_json(
-        "https://api.github.com/repos/langchain-ai/deepagentsjs/git/ref/tags/" + encoded_tag
-    )
-    tag_object = tag_ref.get("object")
-    if (
-        not isinstance(tag_object, dict)
-        or tag_object.get("type") != "tag"
-        or tag_object.get("sha") != EXPECTED_SOURCE["tag_object"]
-    ):
-        raise QualificationError("Deep Agents TypeScript source tag object drifted")
-    tag = upstream_json(
-        "https://api.github.com/repos/langchain-ai/deepagentsjs/git/tags/"
-        + EXPECTED_SOURCE["tag_object"]
-    )
-    target = tag.get("object")
-    if (
-        not isinstance(target, dict)
-        or target.get("type") != "commit"
-        or target.get("sha") != EXPECTED_SOURCE["commit"]
-    ):
-        raise QualificationError("Deep Agents TypeScript source tag commit drifted")
+    validate_source_tag()
 
     for record in evidence["documentation"]:
         payload = upstream_bytes(record["url"])

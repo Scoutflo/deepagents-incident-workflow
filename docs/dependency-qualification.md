@@ -16,13 +16,14 @@ documentation snapshots.
   versions and PyPI artifact hashes.
 - `security/dependency-qualification.json` binds both lock digests to the
   corresponding official PyPI release artifacts, license evidence, locked
-  package versions, release uploads, Git tags, source-path commits, and all 40
-  Deep Agents Python plus 17 Deep Agents Code documentation pages.
+  package versions, release uploads, Git tags, source-path commits, exact
+  package/version GitHub Advisory Database results, and all 36 Deep Agents
+  Python plus 17 Deep Agents Code documentation pages.
 - `typescript-runtime/package-lock.json` is a lockfile v3 containing exact
   versions, official npm registry URLs, and SHA-512 integrity for all 82
   TypeScript runtime/build packages. Lifecycle scripts are forbidden.
 - `security/typescript-dependency-qualification.json` binds that lock to Node
-  22.23.2, npm 10.9.8, `deepagents@1.13.2`, its official npm tarball,
+  22.23.2, npm 10.9.8, `deepagents@1.16.5`, its official npm tarball,
   `langchain-ai/deepagentsjs` tag and commit, license totals, audit result, and
   the official JavaScript and Code overview pages.
 
@@ -73,26 +74,21 @@ the qualified Node and npm versions before checking ordinary release drift; a
 new advisory therefore cannot be masked by a newer package or documentation
 release.
 
-## Current blocked state
+## Current qualified state
 
-The 2026-11-16 review found these blockers in the exact installable locks:
+The 2026-11-16 controlled refresh replaces the affected dependency graphs with
+`deepagents==0.7.38` and `deepagents@1.16.5`. The Python locks contain 63 exact
+packages, including `langgraph==1.2.22` and `langgraph-sdk==0.4.14`; the
+captured exact package/version GitHub Advisory Database queries report zero
+findings for every entry. The TypeScript lock contains 82 packages, including
+`zod@4.6.7`, and its production-only `npm audit` reports zero vulnerabilities.
 
-- the Python locks contain `langgraph==1.2.11` and
-  `langgraph-sdk==0.4.4`; [GHSA-3fx2-cqw9-xr3c](https://github.com/advisories/GHSA-3fx2-cqw9-xr3c)
-  affects those versions and fixes them in 1.2.14 and 0.4.6 respectively;
-- the TypeScript lock contains `zod@4.4.3`; the production-only npm audit now
-  reports [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5),
-  fixed in 4.6.6; and
-- `deepagents==0.7.11` and `deepagents@1.13.2` predate upstream fixes that bind
-  permission decisions to symlink-resolved targets and constrain filesystem
-  search results to their approved scope.
-
-The affected LangGraph authenticated streaming path is not used by the default
-local, no-checkpointer worker, and the default SDK smokes have no provider
-transport. Those reachability limits reduce exposure but do not turn an
-affected lock into a qualified live runtime. Do not use either SDK lane for
-customer, live, or untrusted-repository work until new direct and transitive
-pins pass the complete controlled-upgrade procedure below.
+Qualification rejects an omitted package, version mismatch, malformed advisory
+response, unapproved API host or query, evidence tampering, or any active
+finding. GitHub authentication remains scoped to direct `api.github.com`
+requests. These checks are evidence for the exact local synthetic lanes, not a
+general vulnerability attestation or approval for customer, live-provider,
+untrusted-repository, or production use.
 
 ## Controlled upgrade
 
@@ -132,12 +128,11 @@ in both workflow policies, rebuild the isolated runtime, and run the direct,
 end-to-end, and network-none TypeScript smokes. Never use a floating semver
 range or accept a local, Git, workspace, or alternate-registry dependency.
 
-This qualification is not a signed supply-chain attestation. Python evidence
-does not include an automated vulnerability scan; TypeScript records the
-reviewed production `npm audit` result but does not treat it as a substitute for
-lock integrity or runtime isolation. The separate manual advisory review above
-must remain a release gate until a deliberately designed Python advisory source
-and policy are approved.
+This qualification is not a signed supply-chain attestation. Python records
+exact-version GitHub Advisory Database results and TypeScript records the
+reviewed production `npm audit` result, but neither substitutes for lock
+integrity, image scanning, runtime isolation, controlled source review, or the
+complete release gate.
 
 ## Rollback criteria
 

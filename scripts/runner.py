@@ -246,7 +246,7 @@ if len(DEEPAGENTS_REQUIRED_TEST_ARGV) > 20 or any(
     raise RuntimeError("trusted workflow policy required test argv is too large")
 DEEPAGENTS_REQUIRED_TEST = shlex.join(DEEPAGENTS_REQUIRED_TEST_ARGV)
 CANDIDATE_TEST_IMAGE = (
-    "python:3.12-alpine@sha256:6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df"
+    "python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
 )
 CANDIDATE_TEST_ENVIRONMENT = (
     "HOME=/tmp",
@@ -356,16 +356,16 @@ DEEPAGENTS_PROVIDER_OPTIONAL_ENVIRONMENT = {
 }
 DEEPAGENTS_PROVIDER_PACKAGES = {
     "python": {
-        "anthropic": ("langchain-anthropic", "1.7.0"),
-        "google_genai": ("langchain-google-genai", "4.3.7"),
+        "anthropic": ("langchain-anthropic", "1.7.10"),
+        "google_genai": ("langchain-google-genai", "4.5.0"),
         "ollama": ("langchain-ollama", "1.1.0"),
-        "openai": ("langchain-openai", "1.6.0"),
+        "openai": ("langchain-openai", "1.8.0"),
     },
     "typescript": {
-        "anthropic": ("@langchain/anthropic", "1.5.8"),
-        "google_genai": ("@langchain/google-genai", "2.3.0"),
+        "anthropic": ("@langchain/anthropic", "1.6.5"),
+        "google_genai": ("@langchain/google-genai", "2.3.6"),
         "ollama": ("@langchain/ollama", "1.3.0"),
-        "openai": ("@langchain/openai", "1.5.10"),
+        "openai": ("@langchain/openai", "1.8.4"),
     },
 }
 VERIFIER_RECEIPT_VERSION = 1
@@ -2905,25 +2905,156 @@ def compose_context(
     return compose_file, service, environment
 
 
-def validate_docker_scenario_contract(scenario: dict[str, Any]) -> None:
-    """Fail before artifacts or model calls when an opt-in stack is not usable."""
-    repository = scenario_repository(scenario)
-    compose_file, service, environment = compose_context(
+def _dockerfile_base_images(path: Path) -> list[str]:
+    """Return external base images while rejecting unresolved or unpinned stages."""
+    resolved = path.resolve()
+    package_root = PACKAGE_ROOT.resolve()
+    if (
+        (resolved != package_root and package_root not in resolved.parents)
+        or path.is_symlink()
+        or not path.is_file()
+        or path.stat().st_size > 256 * 1024
+    ):
+        raise PolicyDenied("service-stack Dockerfile is outside the package or irregular")
+    images: list[str] = []
+    aliases: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = re.match(
+            r"^\s*FROM(?:\s+--platform=\S+)?\s+(\S+)(?:\s+AS\s+(\S+))?\s*$",
+            line,
+            re.IGNORECASE,
+        )
+        if match is None:
+            continue
+        image, alias = match.groups()
+        if image not in aliases:
+            if re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", image) is None:
+                raise PolicyDenied("service-stack Dockerfile base image is not digest-pinned")
+            images.append(image)
+        if alias:
+            aliases.add(alias)
+    if not images:
+        raise PolicyDenied("service-stack Dockerfile has no external base image")
+    return images
+
+
+def service_stack_environment_problems(
+    scenario: dict[str, Any],
+    workspace: Path,
+    project: str,
+) -> list[str]:
+    """Validate one selected Compose graph and require every pinned image locally."""
+    compose_file, compose_service, compose_environment = compose_context(
         scenario,
-        repository,
-        "daiw-contract-preflight",
+        workspace,
+        project,
     )
-    if not shutil.which("docker"):
-        raise PolicyDenied("--with-docker requires an available Docker command")
-    result = command(
-        ["docker", "compose", "-f", str(compose_file), "config", "--services"],
+    config = command(
+        [
+            "docker",
+            "compose",
+            "-f",
+            str(compose_file),
+            "-p",
+            project,
+            "config",
+            "--format",
+            "json",
+        ],
         cwd=PACKAGE_ROOT,
         timeout=30,
-        extra_env=environment,
+        extra_env=compose_environment,
     )
-    services = {line.strip() for line in result.stdout.splitlines() if line.strip()}
-    if result.returncode != 0 or service not in services:
-        raise PolicyDenied("--with-docker scenario has no valid Compose service-stack contract")
+    if config.returncode != 0:
+        return ["Compose configuration is invalid: " + redact_text(config.stdout)[-1000:]]
+    try:
+        resolved_config = json.loads(config.stdout)
+    except json.JSONDecodeError:
+        return ["Compose configuration did not return valid JSON"]
+    services = resolved_config.get("services") if isinstance(resolved_config, dict) else None
+    if not isinstance(services, dict) or not services:
+        return ["Compose configuration has no services"]
+    if compose_service not in services:
+        return [f"declared Compose verification service is missing: {compose_service}"]
+
+    images: set[str] = set()
+    try:
+        for service_name, service in services.items():
+            if not isinstance(service_name, str) or not isinstance(service, dict):
+                raise PolicyDenied("Compose service contract is invalid")
+            image = service.get("image")
+            build = service.get("build")
+            if image is not None:
+                if (
+                    not isinstance(image, str)
+                    or re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", image) is None
+                ):
+                    raise PolicyDenied(f"Compose service {service_name} image is not digest-pinned")
+                images.add(image)
+            if build is not None:
+                if isinstance(build, str):
+                    context = Path(build)
+                    dockerfile_name = "Dockerfile"
+                elif isinstance(build, dict):
+                    context_value = build.get("context")
+                    dockerfile_value = build.get("dockerfile", "Dockerfile")
+                    if not isinstance(context_value, str) or not isinstance(dockerfile_value, str):
+                        raise PolicyDenied(
+                            f"Compose service {service_name} build contract is invalid"
+                        )
+                    context = Path(context_value)
+                    dockerfile_name = dockerfile_value
+                else:
+                    raise PolicyDenied(f"Compose service {service_name} build contract is invalid")
+                if not context.is_absolute():
+                    context = (compose_file.parent / context).resolve()
+                context = context.resolve()
+                package_root = PACKAGE_ROOT.resolve()
+                if (
+                    (context != package_root and package_root not in context.parents)
+                    or context.is_symlink()
+                    or not context.is_dir()
+                ):
+                    raise PolicyDenied(
+                        f"Compose service {service_name} build context is outside the package"
+                    )
+                dockerfile = (context / dockerfile_name).resolve()
+                if dockerfile != context and context not in dockerfile.parents:
+                    raise PolicyDenied(
+                        f"Compose service {service_name} Dockerfile escapes its context"
+                    )
+                images.update(_dockerfile_base_images(dockerfile))
+            if image is None and build is None:
+                raise PolicyDenied(f"Compose service {service_name} has no image or build contract")
+    except (OSError, UnicodeError, PolicyDenied) as exc:
+        return [str(exc)]
+
+    problems: list[str] = []
+    for image in sorted(images):
+        inspected = command(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", image],
+            cwd=PACKAGE_ROOT,
+            timeout=20,
+        )
+        if inspected.returncode != 0:
+            problems.append(
+                f"pinned service-stack image is unavailable: {image}; "
+                "run ./scripts/bootstrap-pinned-images.sh all"
+            )
+    return problems
+
+
+def validate_docker_scenario_contract(scenario: dict[str, Any]) -> None:
+    """Fail before artifacts or model calls when an opt-in stack is not usable."""
+    if not shutil.which("docker"):
+        raise PolicyDenied("--with-docker requires an available Docker command")
+    problems = service_stack_environment_problems(
+        scenario,
+        scenario_repository(scenario),
+        "daiw-contract-preflight",
+    )
+    if problems:
+        raise PolicyDenied("; ".join(problems))
 
 
 def compose_test(
@@ -5778,6 +5909,7 @@ def preflight(
     deepagents_provider: str | None = None,
     deepagents_language: str = DEEPAGENTS_DEFAULT_SDK_LANGUAGE,
     deepagents_node: str = "node",
+    scenario_name: str | None = None,
 ) -> dict[str, Any]:
     problems = []
     if deepagents_language not in SUPPORTED_DEEPAGENTS_LANGUAGES:
@@ -5891,34 +6023,24 @@ def preflight(
                     "./scripts/bootstrap-pinned-images.sh sandbox"
                 )
         if with_docker:
-            scenarios = read_json(FIXTURES / "scenarios.json")
-            for scenario_name, scenario in sorted(scenarios.items()):
-                if "compose_file" not in scenario:
-                    continue
-                repository = scenario_repository(scenario)
-                compose_file, _, compose_environment = compose_context(
-                    scenario,
-                    repository,
-                    f"daiw-preflight-{scenario_name}",
-                )
-                config = command(
-                    [
-                        "docker",
-                        "compose",
-                        "-f",
-                        str(compose_file),
-                        "config",
-                        "--quiet",
-                    ],
-                    cwd=PACKAGE_ROOT,
-                    timeout=30,
-                    extra_env=compose_environment,
-                )
-                if config.returncode != 0:
-                    problems.append(
-                        f"Compose configuration is invalid for {scenario_name}: "
-                        f"{config.stdout[-1000:]}"
-                    )
+            if scenario_name is None:
+                problems.append("--with-docker requires --scenario with a service-stack contract")
+            else:
+                scenarios = read_json(FIXTURES / "scenarios.json")
+                scenario = scenarios.get(scenario_name)
+                if not isinstance(scenario, dict):
+                    problems.append(f"unknown scenario: {scenario_name}")
+                else:
+                    try:
+                        problems.extend(
+                            service_stack_environment_problems(
+                                scenario,
+                                scenario_repository(scenario),
+                                f"daiw-preflight-{scenario_name}",
+                            )
+                        )
+                    except PolicyDenied as exc:
+                        problems.append(str(exc))
     return {
         "ok": not problems,
         "package_root": str(PACKAGE_ROOT),
@@ -6089,6 +6211,10 @@ def parser() -> argparse.ArgumentParser:
 
     preflight_parser = subcommands.add_parser("preflight")
     preflight_parser.add_argument("--with-docker", action="store_true")
+    preflight_parser.add_argument(
+        "--scenario",
+        choices=tuple(read_json(FIXTURES / "scenarios.json")),
+    )
     preflight_parser.add_argument("--require-deepagents", action="store_true")
     preflight_parser.add_argument(
         "--deepagents-language",
@@ -6161,6 +6287,7 @@ def main() -> int:
             args.deepagents_provider,
             args.deepagents_language,
             args.deepagents_node,
+            args.scenario,
         )
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0 if result["ok"] else 1

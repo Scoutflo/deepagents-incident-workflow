@@ -214,6 +214,79 @@ class WorkflowControlTests(unittest.TestCase):
                 )
             self.assertEqual(list(artifact_root.iterdir()), [])
 
+    def test_preflight_with_docker_requires_selected_service_contract(self) -> None:
+        def execute(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if args[:2] == ["docker", "info"]:
+                return subprocess.CompletedProcess(args, 0, "29.0.0|arm64\n", "")
+            if args[:3] == ["docker", "image", "inspect"]:
+                return subprocess.CompletedProcess(args, 0, "sha256:test|arm64\n", "")
+            return subprocess.CompletedProcess(args, 1, "", "unavailable")
+
+        with (
+            mock.patch.object(runner.shutil, "which", return_value="/usr/bin/tool"),
+            mock.patch.object(runner, "command", side_effect=execute),
+        ):
+            result = runner.preflight(with_docker=True)
+
+        self.assertFalse(result["ok"])
+        self.assertIn(
+            "--with-docker requires --scenario with a service-stack contract",
+            result["problems"],
+        )
+
+    def test_service_preflight_rejects_missing_pinned_image(self) -> None:
+        scenario = runner.read_json(runner.FIXTURES / "scenarios.json")["event-indexing-collision"]
+        compose = {
+            "services": {
+                "postgres": {
+                    "image": (
+                        "postgres:14.25-alpine@sha256:"
+                        "e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20"
+                    )
+                },
+                "kafka": {
+                    "image": (
+                        "apache/kafka:4.3.2@sha256:"
+                        "852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7"
+                    )
+                },
+                "opensearch": {
+                    "image": (
+                        "opensearchproject/opensearch:3.9.0@sha256:"
+                        "3bf4fe26aeb9f7b03c0ebcb1302bb24e855ee6b89fd926d26a71a83ef6f7e076"
+                    )
+                },
+                "verifier": {
+                    "build": {
+                        "context": str((runner.PACKAGE_ROOT / "docker/incident-poc").resolve()),
+                        "dockerfile": "Dockerfile",
+                    }
+                },
+            }
+        }
+
+        def execute(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if args[:2] == ["docker", "compose"]:
+                return subprocess.CompletedProcess(args, 0, json.dumps(compose), "")
+            if args[:3] == ["docker", "image", "inspect"]:
+                return subprocess.CompletedProcess(
+                    args,
+                    1 if args[-1].startswith("apache/kafka:") else 0,
+                    "",
+                    "missing",
+                )
+            return subprocess.CompletedProcess(args, 1, "", "unexpected")
+
+        with mock.patch.object(runner, "command", side_effect=execute):
+            problems = runner.service_stack_environment_problems(
+                scenario,
+                runner.scenario_repository(scenario),
+                "daiw-test",
+            )
+
+        self.assertEqual(len(problems), 1)
+        self.assertIn("pinned service-stack image is unavailable: apache/kafka", problems[0])
+
     def test_source_drift_is_rejected_before_candidate_acceptance(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -270,7 +343,7 @@ class WorkflowControlTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, "29.0.0|arm64\n", "")
             if args[:3] == ["docker", "image", "inspect"]:
                 return subprocess.CompletedProcess(args, 1, "", "missing")
-            return subprocess.CompletedProcess(args, 0, "0.7.11\n", "")
+            return subprocess.CompletedProcess(args, 0, "0.7.38\n", "")
 
         with (
             mock.patch.object(runner.Path, "cwd", return_value=runner.PACKAGE_ROOT),

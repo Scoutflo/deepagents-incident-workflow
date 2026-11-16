@@ -2,8 +2,8 @@
 
 ## Qualification target
 
-The workflow targets Python 3.11/3.12 with `deepagents==0.7.11` and Node
-22.23.2 with `deepagents@1.13.2`. Candidate execution remains in the same
+The workflow targets Python 3.11/3.12 with `deepagents==0.7.38` and Node
+22.23.2 with `deepagents@1.16.5`. Candidate execution remains in the same
 digest-pinned Python 3.12 Alpine verifier regardless of SDK language. The
 default validation path uses no paid model and no live system.
 
@@ -43,7 +43,9 @@ The optional service scenario is:
 
 ```bash
 ./scripts/bootstrap-pinned-images.sh all
-./scripts/run-local.sh preflight --with-docker
+./scripts/run-local.sh preflight \
+  --scenario event-indexing-collision \
+  --with-docker
 ./scripts/run-local.sh run \
   --scenario event-indexing-collision \
   --budget-seconds 900 \
@@ -149,93 +151,37 @@ candidate contract, pinned Docker tests, trusted verifier receipts, clean
 reapply, draft delivery, independent `verify_run`, and ownership-checked
 cleanup. A component-level smoke cannot substitute for this composed proof.
 
-## Qualification snapshot: 2026-08-31
+## Qualification snapshot: 2026-11-16
 
-- `./scripts/run-local.sh test`: 152 controller and adversarial tests passed;
-  the two optional Python SDK-import tests skipped under the base interpreter as
-  designed.
-- Offline and live qualification passed for both 62-package locks, PyPI
-  artifacts and licenses, exact tags, scoped source heads, and the recorded
-  57-page Deep Agents documentation inventory. Deep Agents Code 0.1.65 remains
-  review-only and is not part of the executable workflow.
-- Direct SDK smokes: passed with exactly six tools, rejected forged
-  `execute`, `delete`, `task`, and `write_todos` dispatches, denied out-of-scope
-  and traversal probes, and observed zero network attempts.
-- Controller-to-worker SDK smoke: `SUCCEEDED` in one attempt with `scripted-no-transport`, trusted verification, exact artifact linkage, and complete cleanup.
-- Network-none SDK smoke: passed with a strictly validated host-output record and
-  no ownership-labeled container or image left behind.
-- TypeScript lock/source/documentation qualification, strict compilation, nine
-  worker tests, direct SDK smoke, controller-to-worker smoke, and network-none
-  Docker smoke passed with exactly six tools and no observed network attempt.
-- Deterministic retry workflow: `SUCCEEDED` on attempt two and `verify --latest` reported no issues.
-- Disposable PostgreSQL/Kafka/OpenSearch workflow: `SUCCEEDED` on attempt one, independently verified, and left no matching container, network, or volume.
-- Trivy 0.70.0: OpenSearch still matches its hash-bound finding set. Kafka,
-  PostgreSQL, Python Alpine, and the Node build-base findings have drifted, so
-  release eligibility remains blocked until each delta is reviewed explicitly.
-  npm, Corepack, Yarn, source, and compiler tooling are still removed from the
-  final TypeScript smoke image; that does not authorize refreshing the base
-  image exception without review.
-- Deep Agents Code compatibility review: exact 0.1.65 source and the current 17-page
-  official Code documentation set were reviewed; the lane remains disabled
-  because the stock CLI cannot satisfy the full ambient-state and network
-  isolation contract.
-- The upstream record and executable runtime both bind to the fully tested
-  `deepagents==0.7.11` boundary.
-- Public-surface scan: zero issues.
-- Ruff 0.12.12 lint and format checks: passed.
-- `git diff --check`: passed.
-
-## Maintenance validation: 2026-09-03
-
-- `./scripts/run-local.sh test`: 153 controller and adversarial tests passed;
-  the two optional Python SDK-import tests skipped under the base interpreter as
-  designed.
-- Offline Python and TypeScript qualification, both network-isolated SDK
-  smokes, TypeScript type checking and worker tests, deterministic retry and
-  independent verification, the public-surface scan, and `git diff --check`
-  passed.
-- Current Python upstream evidence was refreshed without changing any direct
-  pin or transitive lock. TypeScript upstream drift remains review-only because
-  the latest LangSmith release is outside the peer range accepted by the pinned
-  Deep Agents SDK.
-- The current Trivy comparison remains fail-closed because several pinned base
-  images exceed their hash-bound vulnerability baselines. No baseline or image
-  digest was changed.
-
-## Upstream review: 2026-11-16
-
-- `./scripts/run-local.sh test` passed 180 tests with the two optional
-  base-interpreter SDK-import tests skipped as designed. The two-attempt
-  `retry-success` run, independent verification, disposable service scenario,
-  and cleanup passed.
-- Python and TypeScript offline dependency qualification, direct SDK smokes,
-  controller-to-worker smokes, and network-disabled Docker smokes passed. Both
-  lanes exposed exactly six tools and recorded zero network attempts; the
-  TypeScript worker's 13 tests also passed.
+- `./scripts/run-local.sh test` passed 187 tests with the two optional
+  base-interpreter SDK-import tests skipped as designed.
+- The TypeScript worker suite passed all 14 tests.
+- Offline and online dependency qualification passed for both 63-package locks,
+  exact PyPI artifacts and licenses, exact source tags/commits, zero
+  exact-version GitHub Advisory Database findings, and the current 36-page
+  Python plus 17-page Code documentation inventories.
+- TypeScript qualification passed for the 82-package integrity lock, exact
+  `deepagents@1.16.5` tarball and source commit, zero lifecycle scripts, and a
+  zero-finding production `npm audit`.
+- Both exact SDK runtimes passed their direct, controller-to-worker, and
+  network-disabled Docker smokes. Each exposed exactly six tools, rejected
+  forged dispatches and out-of-scope paths, and recorded zero network attempts.
+- The deterministic held-out retry succeeded only on its second distinct
+  candidate, independent `verify --latest` passed, and no draft was eligible
+  before exact-digest acceptance.
+- The refreshed disposable PostgreSQL/Kafka/OpenSearch scenario passed
+  controller-owned verification and cleanup. Trivy 0.70.0 matched all five
+  reviewed, hash-bound finding sets under the synthetic-only exceptions through
+  2026-12-16.
 - The ten reusable controller controls remain present in both SDK lanes:
   independent diagnosis, strict readiness/path binding, exact incident paths,
   held-out retry, exact nullable usage, retained verification, path redaction,
   a closed sanitized SHA-256 manifest, fail-closed Docker preflight, and honest
   synthetic-only qualification language.
-- Current upstream releases are `deepagents==0.7.38`,
-  `deepagents@1.16.5`, and `deepagents-code==0.2.8`. The SDK releases contain
-  path/symlink hardening relevant to this boundary; the CLI still has broader
-  persistent, shell, network, extension, and session surfaces and remains out
-  of scope.
-- The exact Python locks contain versions affected by
-  GHSA-3fx2-cqw9-xr3c. The exact TypeScript lock contains a version affected by
-  GHSA-mrhx-c7xc-m3w5, which the production-only npm audit reports as one HIGH
-  vulnerability. Neither lock is approved for live or customer use.
-- The Python online comparison also fails closed because an official recorded
-  documentation URL now returns HTTP 404. The image-vulnerability exception
-  expired on 2026-09-18. No dependency pin, evidence snapshot, image digest, or
-  exception was changed without a complete requalification.
-- The TypeScript online comparison now reaches the advisory gate first and
-  fails with one production vulnerability. The public-surface scan, Ruff
-  0.12.12, and `git diff --check` passed.
-- LangSmith's current privacy guidance confirms that traces may include graph
-  state, prompts, and model activity and that tracing is environment-controlled.
-  The workflow continues to strip tracing state and provides no LangSmith lane.
+- `deepagents-code==0.2.8` remains review-only. The CLI's broader persistent,
+  shell, network, extension, and session surfaces are not an execution lane.
+- Public-surface, Ruff 0.12.12 lint/format, and `git diff --check` gates passed.
+- No paid provider call or live/customer qualification was performed.
 
 ## Interpretation
 

@@ -4,8 +4,8 @@
     "hashes_required": true,
     "index": "https://pypi.org/simple",
     "name": "uv",
-    "resolution_cutoff": "2026-08-31T04:31:42Z",
+    "resolution_cutoff": "2026-11-16T04:04:00Z",
     "universal": true,
-    "version": "0.12.5"
+    "version": "0.13.8"
   }
 }

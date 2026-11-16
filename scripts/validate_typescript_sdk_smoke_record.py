@@ -65,7 +65,7 @@ def validate_record(record: Any) -> list[str]:
     expected_strings = {
         "runtime": "deepagents",
         "sdk_language": "typescript",
-        "runtime_version": "1.13.2",
+        "runtime_version": "1.16.5",
         "node_version": "22.23.2",
         "model": "openai:scripted-smoke (scripted, no transport)",
         "profile_provider": "openai",

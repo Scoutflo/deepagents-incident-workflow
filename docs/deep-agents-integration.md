@@ -8,8 +8,8 @@ packages and are not vendored.
 ## Why the SDK is the integration point
 
 The SDKs let the controller construct the exact agent used for an attempt. The
-Python worker uses `deepagents==0.7.11`; the TypeScript worker uses
-`deepagents@1.13.2`. Both create:
+Python worker uses `deepagents==0.7.38`; the TypeScript worker uses
+`deepagents@1.16.5`. Both create:
 
 - a disposable `FilesystemBackend` in virtual-root mode;
 - only `ls`, `read_file`, `write_file`, `edit_file`, `glob`, and `grep`;
@@ -56,23 +56,22 @@ arguments, tool output, and model responses.
 
 ## Upstream version boundary
 
-As of 2026-11-16, the latest upstream releases are Python
+As of 2026-11-16, the qualified upstream releases are Python
 `deepagents==0.7.38` at commit
 `c858b3641b13fb3f40fe3a12515517b81fb8a744` and TypeScript
 `deepagents@1.16.5` at commit
 `8dfe78a50ba2f346ec0782e7d259656d3b3d60ca`. They include relevant
 symlink-resolution, path-permission, search-scope, and irregular-file fixes.
-They are review targets, not qualified replacements: the API, complete
-dependency graphs, worker digests, provider adapters, and both network-none
-execution lanes still require the controlled upgrade in
+The API, complete dependency graphs, worker digests, provider adapters, and
+both network-none execution lanes are bound by the controlled qualification in
 [Dependency qualification](dependency-qualification.md).
 
 The qualified Python runtime uses:
 
-- `deepagents==0.7.11`;
-- `langgraph==1.2.11`;
-- `langchain==1.3.18`;
-- `langsmith==0.11.2`; and
+- `deepagents==0.7.38`;
+- `langgraph==1.2.22`;
+- `langchain==1.5.0`;
+- `langsmith==0.14.17`; and
 - exact provider-adapter versions recorded in the dependency qualification
   evidence.
 
@@ -82,11 +81,11 @@ for reproduction, upgrade, and rollback instructions.
 
 The qualified TypeScript runtime uses Node 22.23.2 and npm 10.9.8 with:
 
-- `deepagents@1.13.2`;
-- `langchain@1.5.10`;
-- `@langchain/core@1.2.9`;
-- `@langchain/langgraph@1.4.13`;
-- `langsmith@0.9.0`; and
+- `deepagents@1.16.5`;
+- `langchain@1.6.6`;
+- `@langchain/core@1.4.1`;
+- `@langchain/langgraph@1.7.4`;
+- `langsmith@0.12.0`; and
 - exact OpenAI, Anthropic, Google GenAI, and Ollama adapters recorded in the
   TypeScript qualification evidence.
 

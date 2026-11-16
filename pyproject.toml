@@ -24,11 +24,11 @@ dependencies = []
 
 [project.optional-dependencies]
 deepagents = [
-  "deepagents==0.7.11",
-  "langchain-anthropic==1.7.0",
-  "langchain-google-genai==4.3.7",
+  "deepagents==0.7.38",
+  "langchain-anthropic==1.7.10",
+  "langchain-google-genai==4.5.0",
   "langchain-ollama==1.1.0",
-  "langchain-openai==1.6.0"
+  "langchain-openai==1.8.0"
 ]
 
 [tool.ruff]

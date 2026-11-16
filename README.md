@@ -5,16 +5,14 @@ Deep Agents Incident Workflow is a local-first reference implementation for boun
 This is an independent, experimental community project. It is not affiliated with or endorsed by LangChain, Inc. The default workflow is synthetic and makes no model request.
 
 > [!CAUTION]
-> The 2026-11-16 upstream review found release blockers in the currently
-> qualified dependency graphs. The Python lock contains `langgraph==1.2.11`
-> and `langgraph-sdk==0.4.4`, which are in the affected ranges for
-> [GHSA-3fx2-cqw9-xr3c](https://github.com/advisories/GHSA-3fx2-cqw9-xr3c).
-> The TypeScript lock contains `zod@4.4.3`, which is in the affected range for
-> [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
-> Both Deep Agents SDK pins also predate upstream symlink/path-hardening fixes.
-> Keep this checkout to local synthetic evaluation; do not use either SDK lane
-> for customer, live, or untrusted-repository work until a replacement lock is
-> fully qualified.
+> The 2026-11-16 controlled refresh qualifies `deepagents==0.7.38` and
+> `deepagents@1.16.5` for this repository's scripted, local synthetic lanes.
+> The exact Python versions have zero findings in the captured GitHub Advisory
+> Database queries, and the TypeScript production lock has zero `npm audit`
+> findings. Digest-pinned runtime and service images still contain reviewed
+> upstream findings under a synthetic-only exception that expires on
+> 2026-12-16. This evidence does not qualify a live model provider, customer
+> repository, untrusted input, or production runtime.
 
 ## Trust boundary
 
@@ -37,8 +35,8 @@ The central rule is: **Deep Agents proposes; the controller decides.** Model tex
 ## Included
 
 - Success, retry-success, exhaustion, timeout, prompt-injection, early-exit, forged-success, crash, and verifier-timeout regressions.
-- First-class Python (`deepagents==0.7.11`) and TypeScript
-  (`deepagents@1.13.2`) SDK adapters that start a fresh process for every
+- First-class Python (`deepagents==0.7.38`) and TypeScript
+  (`deepagents@1.16.5`) SDK adapters that start a fresh process for every
   attempt and feed the same controller-owned verification path.
 - A virtual-root `FilesystemBackend` with explicit allow/deny permissions and only `ls`, `read_file`, `write_file`, `edit_file`, `glob`, and `grep`.
 - No agent shell, deletion, network tool, MCP, subagent, skill discovery, long-term memory, checkpointer, store, hook, plugin, or LangSmith tracing in the default integration.
@@ -221,7 +219,7 @@ Review a provider's retention and processing terms before using non-synthetic in
 Deep Agents Code (`deepagents-code`, command `dcode`) is a useful interactive coding product, but its headless client/server runtime has a broader trusted surface: project/user instruction discovery, persistent SQLite sessions and memory, hooks, plugins, MCP, `fetch_url`, optional shell access, update paths, and an unauthenticated localhost development server. The documented shell allowlist is not a containment boundary.
 
 The project therefore integrates the public SDK directly. [Deep Agents Code
-compatibility](docs/deep-agents-code.md) explains the current `dcode==0.1.68`
+compatibility](docs/deep-agents-code.md) explains the current `dcode==0.2.8`
 limitations and the conditions required before an optional CLI lane could be
 added. It would not replace the SDK-native core.
 
@@ -247,7 +245,9 @@ The maintained [Hermes parity matrix](docs/hermes-parity.md) records the pinned 
 
 ```bash
 ./scripts/bootstrap-pinned-images.sh all
-./scripts/run-local.sh preflight --with-docker
+./scripts/run-local.sh preflight \
+  --scenario event-indexing-collision \
+  --with-docker
 
 ./scripts/run-local.sh run \
   --scenario event-indexing-collision \
@@ -259,6 +259,11 @@ The maintained [Hermes parity matrix](docs/hermes-parity.md) records the pinned 
 ```
 
 The accepted candidate must first pass repository tests and the controller-owned network-disabled verifier. The optional service verifier can then veto the candidate, but can never authorize it: it parses the same narrow candidate AST without importing candidate modules, then exercises synthetic message flow, read-only database evidence, and tenant-scoped OpenSearch behavior on an internal Compose network. It must never receive customer code, live data, or credentials. Exact digest recreation and ownership-verified cleanup remain mandatory. Services expose no host ports.
+
+`--with-docker` is valid only with an explicitly selected scenario that defines
+the reviewed service-stack contract. Preflight resolves only that graph and
+fails closed unless every runtime image and Dockerfile base image is
+digest-pinned and already present locally.
 
 ## Artifacts and delivery
 

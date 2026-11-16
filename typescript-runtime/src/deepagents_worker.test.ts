@@ -12,6 +12,7 @@ import { fakeModel } from "@langchain/core/testing";
 import {
   ALLOWED_TOOLS,
   FORBIDDEN_TOOLS,
+  PROVIDER_PACKAGES,
   buildBoundedAgent,
   buildProviderModel,
   exactTokenUsage,
@@ -21,6 +22,15 @@ import {
   proposalContract,
   requireExactToolNames,
 } from "./deepagents_worker.js";
+
+test("provider package requirements match the installed package manifest", async () => {
+  const manifest = JSON.parse(
+    await fsPromises.readFile(new URL("../package.json", import.meta.url), "utf8"),
+  ) as { dependencies: Record<string, string> };
+  for (const requirement of Object.values(PROVIDER_PACKAGES)) {
+    assert.equal(manifest.dependencies[requirement.name], requirement.version);
+  }
+});
 
 function requestPacket(): Record<string, unknown> {
   return {

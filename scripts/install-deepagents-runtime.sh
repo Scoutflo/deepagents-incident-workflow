@@ -117,11 +117,11 @@ if actual != expected:
     )
 
 expected_direct = {
-    "deepagents": "0.7.11",
-    "langchain-anthropic": "1.7.0",
-    "langchain-google-genai": "4.3.7",
+    "deepagents": "0.7.38",
+    "langchain-anthropic": "1.7.10",
+    "langchain-google-genai": "4.5.0",
     "langchain-ollama": "1.1.0",
-    "langchain-openai": "1.6.0",
+    "langchain-openai": "1.8.0",
 }
 actual_direct = {package: version(package) for package in expected_direct}
 if actual_direct != expected_direct:

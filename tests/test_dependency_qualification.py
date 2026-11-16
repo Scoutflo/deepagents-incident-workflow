@@ -197,11 +197,18 @@ class DependencyQualificationTests(unittest.TestCase):
         qualification._validated_upstream_url(
             "https://api.github.com/repos/langchain-ai/deepagents/commits"
         )
+        qualification._validated_upstream_url(
+            "https://api.github.com/advisories?"
+            "affects=deepagents%400.7.38&ecosystem=pip&per_page=100"
+        )
         for url in (
             "http://pypi.org/pypi/deepagents/json",
             "https://example.com/pypi/deepagents/json",
             "https://github.com/unrelated/project/blob/main/README.md",
             "https://api.github.com/repos/unrelated/project/commits",
+            "https://api.github.com/advisories?ecosystem=pip&per_page=100",
+            "https://api.github.com/advisories?"
+            "affects=deepagents%400.7.38&ecosystem=npm&per_page=100",
         ):
             with self.subTest(url=url), self.assertRaises(qualification.QualificationError):
                 qualification._validated_upstream_url(url)
@@ -211,11 +218,16 @@ class DependencyQualificationTests(unittest.TestCase):
             api_headers = qualification._request_headers(
                 "https://api.github.com/repos/langchain-ai/deepagents/commits"
             )
+            advisory_headers = qualification._request_headers(
+                "https://api.github.com/advisories?"
+                "affects=deepagents%400.7.38&ecosystem=pip&per_page=100"
+            )
             pypi_headers = qualification._request_headers("https://pypi.org/pypi/deepagents/json")
             docs_headers = qualification._request_headers(
                 "https://docs.langchain.com/oss/python/deepagents/overview.md"
             )
         self.assertEqual(api_headers["Authorization"], "Bearer synthetic-token")
+        self.assertEqual(advisory_headers["Authorization"], "Bearer synthetic-token")
         self.assertNotIn("Authorization", pypi_headers)
         self.assertNotIn("Authorization", docs_headers)
 
@@ -266,6 +278,32 @@ class DependencyQualificationTests(unittest.TestCase):
             str(raised.exception),
             f"upstream request failed with HTTP 404: {url}",
         )
+
+    def test_advisory_snapshot_fails_closed_on_active_finding(self) -> None:
+        finding = {
+            "ghsa_id": "GHSA-2345-6789-cfgh",
+            "severity": "high",
+            "published_at": "2026-11-16T00:00:00Z",
+            "updated_at": "2026-11-16T00:00:00Z",
+            "withdrawn_at": None,
+        }
+        with (
+            mock.patch.object(qualification, "github_advisories", return_value=[finding]),
+            self.assertRaisesRegex(
+                qualification.QualificationError,
+                "active GitHub advisories affect qualified locks",
+            ),
+        ):
+            qualification.advisory_snapshot({"deepagents": "0.7.38"})
+
+    def test_committed_advisory_evidence_rejects_tampering(self) -> None:
+        snapshot = qualification.load_snapshot(qualification.QUALIFICATION_PATH)
+        tampered = copy.deepcopy(snapshot)
+        tampered["upstream"]["advisories"]["packages"]["deepagents"]["findings"] = [
+            {"ghsa_id": "GHSA-2345-6789-cfgh"}
+        ]
+        issues = qualification.validate_snapshot(tampered)
+        self.assertIn("active or invalid advisory evidence for deepagents", issues)
 
 
 if __name__ == "__main__":

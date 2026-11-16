@@ -1,43 +1,44 @@
 {
   "schema_version": 1,
-  "captured_at": "2026-08-31T04:27:32Z",
+  "captured_at": "2026-11-16T04:11:21Z",
   "runtime": {
     "node_version": "22.23.2",
     "npm_version": "10.9.8",
-    "deepagents_version": "1.13.2"
+    "deepagents_version": "1.16.5"
   },
   "lock": {
     "path": "typescript-runtime/package-lock.json",
-    "sha256": "3c3f3be2a3af64dba29dbb6b562df589b1b453eadf4d1444525d89ce01f9b7e7",
+    "sha256": "63d44c173b2ccdb0c9be58c421fbb1f3d030e9560779f921c31085a38652a750",
     "lockfile_version": 3,
     "package_count": 82,
     "registry": "https://registry.npmjs.org/",
     "install_scripts": 0,
     "license_counts": {
-      "Apache-2.0": 23,
+      "Apache-2.0": 25,
       "ISC": 3,
-      "MIT": 55,
+      "MIT": 53,
       "Unlicense": 1
     }
   },
   "source": {
     "repository": "https://github.com/langchain-ai/deepagentsjs",
-    "tag": "refs/tags/deepagents@1.13.2",
-    "tag_object": "23a1c36587d0b462dd4a93ec8727c523f024a87d",
-    "commit": "b13a9966d04174e718108452cccf7e6b3231653b",
-    "tarball": "https://registry.npmjs.org/deepagents/-/deepagents-1.13.2.tgz",
-    "integrity": "sha512-OMm+Ark4yaICZhGqC9kYkIx5vw5eH+GqIhzX1PAMmYhdxK5XeBTyn4pdfo1fKrBj2X/8GEg6TPnKS2jORLqJAQ=="
+    "tag": "refs/tags/deepagents@1.16.5",
+    "tag_target_type": "commit",
+    "tag_target": "8dfe78a50ba2f346ec0782e7d259656d3b3d60ca",
+    "commit": "8dfe78a50ba2f346ec0782e7d259656d3b3d60ca",
+    "tarball": "https://registry.npmjs.org/deepagents/-/deepagents-1.16.5.tgz",
+    "integrity": "sha512-b8Nu8D7LSkO0o6wXJZF9NRG6uKNIoHTiWjqzMWCk8+8GwbZbaL5/71VTfNRhszVr+XOIbVRaJU1fx+x82/yzjw=="
   },
   "documentation": [
     {
       "url": "https://docs.langchain.com/oss/deepagents/code/overview.md",
-      "bytes": 3909,
-      "sha256": "19ba3b0b542ad4909ec1d1e3706335fe58124906642aa66447d79e97442d268f"
+      "bytes": 3583,
+      "sha256": "96cb8086fef7f3dfcf7dcca9a459cccb77a5465446fd9cb3d1f9dde5a2e73bdc"
     },
     {
       "url": "https://docs.langchain.com/oss/javascript/deepagents/overview.md",
-      "bytes": 73595,
-      "sha256": "6341d7848adfcb3239cb711b3e99db90192db6dc87b5f22e438f4dd81310090c"
+      "bytes": 25323,
+      "sha256": "bcfdbd41e358fdb7200e4c2799430c3fcfb75d691991e0fb9fbe05225d67f8e4"
     }
   ],
   "audit": {

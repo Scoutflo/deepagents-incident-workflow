@@ -10,14 +10,14 @@
         "properties": { "sdk_language": { "const": "python" } },
         "required": ["sdk_language"]
       },
-      "then": { "properties": { "runtime_version": { "const": "0.7.11" } } }
+      "then": { "properties": { "runtime_version": { "const": "0.7.38" } } }
     },
     {
       "if": {
         "properties": { "sdk_language": { "const": "typescript" } },
         "required": ["sdk_language"]
       },
-      "then": { "properties": { "runtime_version": { "const": "1.13.2" } } }
+      "then": { "properties": { "runtime_version": { "const": "1.16.5" } } }
     }
   ],
   "required": [
@@ -44,7 +44,7 @@
     "schema_version": { "const": 1 },
     "runtime": { "const": "deepagents" },
     "sdk_language": { "enum": ["python", "typescript"] },
-    "runtime_version": { "enum": ["0.7.11", "1.13.2"] },
+    "runtime_version": { "enum": ["0.7.38", "1.16.5"] },
     "provider_package": { "type": "string", "minLength": 1, "maxLength": 128 },
     "provider_package_version": { "type": "string", "minLength": 1, "maxLength": 64 },
     "profile_plugins_enabled": { "const": false },

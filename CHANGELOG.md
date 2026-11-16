@@ -2,11 +2,23 @@
 
 ## Unreleased
 
-- Made the TypeScript online advisory check run before ordinary release-drift
-  checks, so a newer package cannot mask an advisory against the installable
-  lock, and documented the 2026-11-16 blocked dependency state.
+- Qualified `deepagents==0.7.38` and `deepagents@1.16.5` with refreshed exact
+  Python and npm locks, current source provenance, zero exact-version Python
+  advisory findings, a zero-finding production npm audit, and the current
+  official Python and Deep Agents Code documentation inventories.
+- Added fail-closed exact-package/version GitHub Advisory Database evidence to
+  Python qualification, including host, query, token-isolation, tamper, and
+  active-finding regressions.
+- Refreshed every digest-pinned runtime and disposable service image with a
+  hash-bound, synthetic-only vulnerability exception through 2026-12-16.
+- Bound `preflight --with-docker` to one explicit scenario contract and made it
+  fail closed unless every selected Compose runtime and Dockerfile base image
+  is digest-pinned and already available locally.
+- Extended only the OpenSearch startup allowance for the current 3.9.0 image;
+  the health probe, resource limits, overall run deadline, and fail-closed
+  dependency gate are unchanged.
 - Added first-class TypeScript SDK support on Node 22.23.2 with
-  `deepagents@1.13.2`, the same six-tool boundary and controller-owned
+  `deepagents@1.16.5`, the same six-tool boundary and controller-owned
   verification path as Python, an integrity-locked npm graph, a digest-bound
   compiled worker, direct and end-to-end no-transport smokes, and an
   unprivileged network-none Docker smoke.
@@ -20,7 +32,7 @@
   interception before SDK imports with fetch, socket, and DNS coverage, and
   added a scheduled live production npm advisory check.
 - Documented why the direct SDK is the supported integration and kept the
-  optional `deepagents-code==0.1.68` lane disabled because the current CLI
+  optional `deepagents-code==0.2.8` lane disabled because the current CLI
   cannot satisfy the complete ambient-state and network-isolation contract.
 - Added the failing official URL and HTTP status to upstream qualification
   errors without changing the allowlist, proxy, redirect, or evidence policy.
@@ -28,9 +40,9 @@
   guidance without storing or printing secret values.
 - Removed dated research, continuation, and internal planning documents from
   the public tree and added a public-surface regression guard for them.
-- Refreshed the hash-locked dependency evidence to the 2026-08-31 cutoff and
-  upgraded the qualified SDKs to `deepagents==0.7.11` and
-  `deepagents@1.13.2` after direct, end-to-end, and network-none validation.
+- Refreshed the hash-locked dependency evidence to the 2026-11-16 cutoff and
+  upgraded both qualified SDK lanes after direct, end-to-end, and network-none
+  validation.
 - Scoped optional GitHub authentication for upstream qualification to direct,
   proxy-free `api.github.com` requests and stripped it before every cross-host
   redirect.

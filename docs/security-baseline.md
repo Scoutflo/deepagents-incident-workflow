@@ -1,11 +1,10 @@
 # Container security baseline
 
 All upstream base and service image inputs are pinned by multi-architecture OCI
-index digest. The candidate-test and verifier image had no HIGH or CRITICAL
-findings when scanned with Trivy 0.70.0 on 2026-08-18. The Deep Agents host
-runtimes remain external. The Python smoke uses the qualified Python 3.12
-Alpine base; the TypeScript smoke uses the exact Node 22.23.2 Alpine image.
-Both build per-run, nonce-labeled images from qualified locks.
+index digest. The Deep Agents host runtimes remain external. The Python smoke
+uses the qualified Python 3.12 Alpine base; the TypeScript smoke uses the exact
+Node 22.23.2 Alpine image. Both build per-run, nonce-labeled images from
+qualified locks.
 
 The disposable PostgreSQL, Kafka, and OpenSearch images retain upstream
 findings even at the current stable versions used for qualification. They are
@@ -14,7 +13,8 @@ run on an internal disposable network, receive no credentials or customer data,
 and are destroyed after the run. This is not a production exception.
 
 The exact finding sets are hash-bound in
-`security/image-vulnerability-baseline.json`. Exceptions expire on 2026-09-18.
+`security/image-vulnerability-baseline.json`. The current 30-day exceptions
+expire on 2026-12-16.
 The check fails when a pin changes, a finding is added or altered, the scanner
 version changes, or the exception expires:
 
@@ -25,9 +25,11 @@ python3 scripts/check-image-vulnerabilities.py
 Refresh an image and requalify the full workflow before changing the baseline.
 Do not extend an exception solely to make CI pass.
 
-That exception date has passed. The image baseline is release-blocking until
-the pinned images and every changed finding are reviewed and the complete
-workflow is requalified; this document does not authorize extending it.
+The 2026-11-16 Trivy 0.70.0 record binds the current finding sets: Python
+Alpine has 0 critical/16 high, Node Alpine has 1 critical/15 high, PostgreSQL
+has 1 critical/25 high, Kafka has 1 critical/7 high, and OpenSearch has
+0 critical/82 high. The exception text records the specific upstream residual
+risk and applies only to the credential-free, synthetic, disposable lanes.
 
 Python 3.11/3.12 and TypeScript runtime dependencies are fully version- and
 integrity-locked.
@@ -49,17 +51,16 @@ disabled by default; CI and the scheduled read-only drift job cannot silently
 widen runtime versions. See `docs/dependency-qualification.md` for upgrade and
 rollback rules.
 
-The 2026-11-16 dependency review also found affected Python LangGraph versions
-under GHSA-3fx2-cqw9-xr3c and `zod@4.4.3` under
-GHSA-mrhx-c7xc-m3w5. The current Deep Agents SDK pins predate upstream
-symlink/path-hardening fixes. Network isolation, exact host-derived patches,
-and controller verification remain useful layers, but they do not clear those
-release blockers. The pinned SDK environments are synthetic-test evidence only
-until replacement locks complete the controlled qualification.
+The 2026-11-16 dependency refresh replaced the affected LangGraph and Zod
+versions. Exact-version GitHub Advisory Database queries report zero findings
+for all 63 Python lock entries, and the TypeScript production lock reports zero
+`npm audit` vulnerabilities. Those results complement rather than replace the
+image baseline, network isolation, exact host-derived patch checks, and
+controller-owned verification.
 
 The pinned Node base currently carries reviewed upstream findings, including a
 critical finding in npm's bundled build tooling. Development dependencies are
 pruned and npm, Corepack, Yarn, source files, and compiler inputs are removed
 from the final TypeScript smoke image before execution. That container is
-synthetic-only, network-disabled, read-only, and unprivileged; the expiring
+synthetic-only, network-disabled, read-only, and unprivileged; the time-bounded
 exception is not approval for a production runtime image.

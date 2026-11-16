@@ -18,6 +18,16 @@ SPEC.loader.exec_module(runner)
 
 
 class LocalFlowAcceptanceTests(unittest.TestCase):
+    def test_typescript_provider_requirements_match_package_manifest(self) -> None:
+        manifest = json.loads(
+            (runner.PACKAGE_ROOT / "typescript-runtime" / "package.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        dependencies = manifest["dependencies"]
+        for package_name, version in runner.DEEPAGENTS_PROVIDER_PACKAGES["typescript"].values():
+            self.assertEqual(dependencies[package_name], version)
+
     def artifact_root(self) -> tuple[tempfile.TemporaryDirectory[str], Path]:
         temporary = tempfile.TemporaryDirectory()
         return temporary, Path(temporary.name)
@@ -726,7 +736,7 @@ similarity index 100%
             "--entrypoint=/usr/bin/env",
             (
                 "python:3.12-alpine@sha256:"
-                "6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df"
+                "c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
             ),
             "-i",
             "HOME=/tmp",
@@ -828,7 +838,7 @@ similarity index 100%
             "--entrypoint=/usr/bin/env",
             (
                 "python:3.12-alpine@sha256:"
-                "6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df"
+                "c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
             ),
             "-i",
             "HOME=/tmp",

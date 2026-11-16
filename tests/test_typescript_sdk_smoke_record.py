@@ -18,7 +18,7 @@ def valid_record() -> dict[str, object]:
         "at": "2026-08-27T04:58:34.534Z",
         "runtime": "deepagents",
         "sdk_language": "typescript",
-        "runtime_version": "1.13.2",
+        "runtime_version": "1.16.5",
         "node_version": "22.23.2",
         "model": "openai:scripted-smoke (scripted, no transport)",
         "profile_provider": "openai",

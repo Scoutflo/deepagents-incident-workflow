@@ -34,11 +34,11 @@ LOCK_PATHS = {
 DEPENDENCY_POLICY = json.loads(DEPENDENCY_POLICY_PATH.read_text(encoding="utf-8"))
 RESOLVER_POLICY = DEPENDENCY_POLICY["resolver"]
 RESOLUTION_CUTOFF = RESOLVER_POLICY["resolution_cutoff"]
-PYTHON_DOC_INDEX = "https://docs.langchain.com/oss/python/deepagents/llms.txt"
-ROOT_DOC_INDEX = "https://docs.langchain.com/llms.txt"
+PYTHON_DOC_INDEX = "https://docs.langchain.com/_llms/agent-development-lifecycle/build/python.txt"
+CODE_DOC_INDEX = "https://docs.langchain.com/_llms/products-and-setup.txt"
 PYTHON_DOC_PREFIX = "https://docs.langchain.com/oss/python/deepagents/"
 CODE_DOC_PREFIX = "https://docs.langchain.com/oss/deepagents/code/"
-EXPECTED_DOC_COUNTS = {"python": 40, "code": 17}
+EXPECTED_DOC_COUNTS = {"python": 36, "code": 17}
 MAX_HTTP_BYTES = 2_000_000
 HTTP_TIMEOUT_SECONDS = 30
 USER_AGENT = "deepagents-incident-workflow-dependency-qualification/1"
@@ -109,6 +109,8 @@ DOCUMENTATION_SOURCE_OVERRIDES = {
         "https://raw.githubusercontent.com/langchain-ai/deepagents/main/libs/code/CHANGELOG.md"
     )
 }
+ADVISORY_SOURCE = "https://api.github.com/advisories"
+ADVISORY_AFFECTS_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}@[A-Za-z0-9][A-Za-z0-9.!+_-]{0,127}$")
 
 TRACKED_GITHUB_REPOSITORIES = {
     "langchain-ai/deepagents",
@@ -251,11 +253,22 @@ def _validated_upstream_url(url: str) -> urllib.parse.ParseResult:
     ):
         raise QualificationError(f"GitHub redirect is outside the qualified repository: {url}")
     if parsed.hostname == "api.github.com":
-        allowed_prefixes = tuple(
-            f"/repos/{repository}/" for repository in TRACKED_GITHUB_REPOSITORIES
-        )
-        if not parsed.path.startswith(allowed_prefixes):
-            raise QualificationError(f"GitHub API URL is outside tracked repositories: {url}")
+        if parsed.path == "/advisories":
+            query = urllib.parse.parse_qs(parsed.query, strict_parsing=True)
+            if (
+                set(query) != {"affects", "ecosystem", "per_page"}
+                or query.get("ecosystem") != ["pip"]
+                or query.get("per_page") != ["100"]
+                or len(query.get("affects", [])) != 1
+                or ADVISORY_AFFECTS_RE.fullmatch(query["affects"][0]) is None
+            ):
+                raise QualificationError(f"GitHub advisory query is outside policy: {url}")
+        else:
+            allowed_prefixes = tuple(
+                f"/repos/{repository}/" for repository in TRACKED_GITHUB_REPOSITORIES
+            )
+            if not parsed.path.startswith(allowed_prefixes):
+                raise QualificationError(f"GitHub API URL is outside tracked repositories: {url}")
     return parsed
 
 
@@ -348,6 +361,72 @@ def pypi_metadata(name: str, version: str | None = None) -> dict[str, Any]:
     }
 
 
+def github_advisories(name: str, version: str) -> list[dict[str, str | None]]:
+    """Return normalized GitHub Advisory Database rows for one exact package."""
+    query = urllib.parse.urlencode(
+        {"affects": f"{name}@{version}", "ecosystem": "pip", "per_page": "100"}
+    )
+    payload = _request_json(f"{ADVISORY_SOURCE}?{query}")
+    if not isinstance(payload, list):
+        raise QualificationError(f"GitHub advisory response is invalid for {name}=={version}")
+    findings: list[dict[str, str | None]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            raise QualificationError(f"GitHub advisory row is invalid for {name}=={version}")
+        record = {
+            "ghsa_id": item.get("ghsa_id"),
+            "severity": item.get("severity"),
+            "published_at": item.get("published_at"),
+            "updated_at": item.get("updated_at"),
+            "withdrawn_at": item.get("withdrawn_at"),
+        }
+        if (
+            type(record["ghsa_id"]) is not str
+            or re.fullmatch(
+                r"GHSA-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}"
+                r"-[23456789cfghjmpqrvwx]{4}",
+                record["ghsa_id"],
+            )
+            is None
+            or record["severity"] not in {"low", "moderate", "high", "critical"}
+            or type(record["published_at"]) is not str
+            or type(record["updated_at"]) is not str
+            or record["withdrawn_at"] is not None
+            and type(record["withdrawn_at"]) is not str
+        ):
+            raise QualificationError(f"GitHub advisory metadata is invalid for {name}=={version}")
+        findings.append(record)
+    findings.sort(key=lambda record: str(record["ghsa_id"]))
+    if len({record["ghsa_id"] for record in findings}) != len(findings):
+        raise QualificationError(f"GitHub advisory response is duplicated for {name}=={version}")
+    return findings
+
+
+def advisory_snapshot(package_versions: dict[str, str]) -> dict[str, Any]:
+    """Capture exact-version advisory evidence and fail on active findings."""
+    names = sorted(package_versions)
+
+    def package_record(name: str) -> tuple[str, dict[str, Any]]:
+        return name, {
+            "version": package_versions[name],
+            "findings": github_advisories(name, package_versions[name]),
+        }
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+        packages = dict(executor.map(package_record, names))
+    active = [
+        f"{name}=={record['version']}:{finding['ghsa_id']}"
+        for name, record in packages.items()
+        for finding in record["findings"]
+        if finding["withdrawn_at"] is None
+    ]
+    if active:
+        raise QualificationError(
+            "active GitHub advisories affect qualified locks: " + ", ".join(active)
+        )
+    return {"source": ADVISORY_SOURCE, "packages": packages}
+
+
 def license_conclusion(name: str, metadata: dict[str, Any]) -> str:
     evidence = metadata["license_evidence"]
     expression = evidence["license_expression"]
@@ -388,13 +467,16 @@ def github_path_commit(repository: str, scoped_path: str) -> str:
 
 
 def documentation_urls() -> dict[str, list[str]]:
-    root_text = _request_bytes(ROOT_DOC_INDEX).decode("utf-8")
     python_text = _request_bytes(PYTHON_DOC_INDEX).decode("utf-8")
+    code_text = _request_bytes(CODE_DOC_INDEX).decode("utf-8")
     python_urls = sorted(
         {url for url in DOC_URL_RE.findall(python_text) if url.startswith(PYTHON_DOC_PREFIX)}
     )
     code_urls = sorted(
-        {url for url in DOC_URL_RE.findall(root_text) if url.startswith(CODE_DOC_PREFIX)}
+        {
+            *(url for url in DOC_URL_RE.findall(code_text) if url.startswith(CODE_DOC_PREFIX)),
+            *DOCUMENTATION_SOURCE_OVERRIDES,
+        }
     )
     actual_counts = {"python": len(python_urls), "code": len(code_urls)}
     if actual_counts != EXPECTED_DOC_COUNTS:
@@ -420,7 +502,7 @@ def documentation_snapshot() -> dict[str, Any]:
         for url, source_url, payload in zip(all_urls, source_urls, payloads, strict=True)
     }
     return {
-        "indexes": {"python": PYTHON_DOC_INDEX, "root": ROOT_DOC_INDEX},
+        "indexes": {"python": PYTHON_DOC_INDEX, "code": CODE_DOC_INDEX},
         "inventories": inventories,
         "pages": pages,
     }
@@ -515,6 +597,7 @@ def capture_snapshot() -> dict[str, Any]:
         "allowed_license_conclusions": sorted(ALLOWED_LICENSE_CONCLUSIONS),
         "licenses": licenses,
         "upstream": {
+            "advisories": advisory_snapshot(package_versions),
             "pypi_latest": latest,
             "git_refs": refs,
             "source_paths": source_paths,
@@ -725,6 +808,7 @@ def validate_snapshot(snapshot: dict[str, Any]) -> list[str]:
     if type(upstream) is not dict:
         issues.append("upstream qualification is invalid")
         upstream = {}
+    advisories = upstream.get("advisories", {})
     pypi_latest = upstream.get("pypi_latest", {})
     git_refs = upstream.get("git_refs", {})
     source_paths = upstream.get("source_paths", {})
@@ -737,6 +821,26 @@ def validate_snapshot(snapshot: dict[str, Any]) -> list[str]:
     if type(source_paths) is not dict:
         issues.append("tracked source-path inventory is invalid")
         source_paths = {}
+    if type(advisories) is not dict or set(advisories) != {"source", "packages"}:
+        issues.append("qualified advisory evidence is invalid")
+        advisories = {}
+    elif advisories.get("source") != ADVISORY_SOURCE:
+        issues.append("qualified advisory source is invalid")
+    advisory_packages = advisories.get("packages", {})
+    if type(advisory_packages) is not dict:
+        issues.append("qualified advisory package inventory is invalid")
+        advisory_packages = {}
+    if set(advisory_packages) != set(package_versions):
+        issues.append("qualified advisory package inventory is incomplete")
+    for name, version in package_versions.items():
+        record = advisory_packages.get(name, {})
+        if (
+            type(record) is not dict
+            or set(record) != {"version", "findings"}
+            or record.get("version") != version
+            or record.get("findings") != []
+        ):
+            issues.append(f"active or invalid advisory evidence for {name}")
     if set(pypi_latest) != {normalize_name(name) for name in TRACKED_PYPI_PACKAGES}:
         issues.append("tracked PyPI package set is incomplete")
     try:
@@ -761,7 +865,7 @@ def validate_snapshot(snapshot: dict[str, Any]) -> list[str]:
     if type(documentation) is not dict:
         issues.append("qualified documentation record is invalid")
         documentation = {}
-    if documentation.get("indexes") != {"python": PYTHON_DOC_INDEX, "root": ROOT_DOC_INDEX}:
+    if documentation.get("indexes") != {"python": PYTHON_DOC_INDEX, "code": CODE_DOC_INDEX}:
         issues.append("qualified documentation indexes are invalid")
     inventories = documentation.get("inventories", {})
     if type(inventories) is not dict:
@@ -838,7 +942,7 @@ def compare_online(snapshot: dict[str, Any]) -> list[str]:
     if issues:
         return issues
     current = capture_snapshot()
-    for section in ("pypi_latest", "git_refs", "source_paths", "documentation"):
+    for section in ("advisories", "pypi_latest", "git_refs", "source_paths", "documentation"):
         if current["upstream"][section] != snapshot["upstream"][section]:
             issues.append(f"upstream drift detected in {section}")
     if current["package_provenance"] != snapshot["package_provenance"]:

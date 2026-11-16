@@ -22,7 +22,7 @@ class TypeScriptDependencyQualificationTests(unittest.TestCase):
         result = qualification.validate()
         self.assertTrue(result["ok"])
         self.assertEqual(result["node_version"], "22.23.2")
-        self.assertEqual(result["deepagents_version"], "1.13.2")
+        self.assertEqual(result["deepagents_version"], "1.16.5")
         self.assertEqual(result["package_count"], 82)
 
     def test_lock_rejects_non_registry_source(self) -> None:
@@ -208,6 +208,39 @@ class TypeScriptDependencyQualificationTests(unittest.TestCase):
             qualification.validate_online()
         audit.assert_called_once()
         upstream.assert_not_called()
+
+    def test_lightweight_source_tag_is_bound_to_reviewed_commit(self) -> None:
+        with mock.patch.object(
+            qualification,
+            "upstream_json",
+            return_value={
+                "object": {
+                    "type": "commit",
+                    "sha": qualification.EXPECTED_SOURCE["commit"],
+                }
+            },
+        ) as upstream:
+            qualification.validate_source_tag()
+        upstream.assert_called_once()
+
+    def test_source_tag_rejects_unexpected_git_object_type(self) -> None:
+        with (
+            mock.patch.object(
+                qualification,
+                "upstream_json",
+                return_value={
+                    "object": {
+                        "type": "tree",
+                        "sha": qualification.EXPECTED_SOURCE["tag_target"],
+                    }
+                },
+            ),
+            self.assertRaisesRegex(
+                qualification.QualificationError,
+                "source tag object drifted",
+            ),
+        ):
+            qualification.validate_source_tag()
 
 
 if __name__ == "__main__":
