@@ -69,8 +69,30 @@ The scheduled `Upstream drift` workflow runs that comparison and rebuilds the
 Python and TypeScript SDK smoke images. It has read-only repository permissions
 and cannot create a branch, pull request, release, or deployment. The
 TypeScript online check also reruns the production-only npm advisory query with
-the qualified Node and npm versions; a new advisory fails the drift job even
-when package versions and documentation are unchanged.
+the qualified Node and npm versions before checking ordinary release drift; a
+new advisory therefore cannot be masked by a newer package or documentation
+release.
+
+## Current blocked state
+
+The 2026-11-16 review found these blockers in the exact installable locks:
+
+- the Python locks contain `langgraph==1.2.11` and
+  `langgraph-sdk==0.4.4`; [GHSA-3fx2-cqw9-xr3c](https://github.com/advisories/GHSA-3fx2-cqw9-xr3c)
+  affects those versions and fixes them in 1.2.14 and 0.4.6 respectively;
+- the TypeScript lock contains `zod@4.4.3`; the production-only npm audit now
+  reports [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5),
+  fixed in 4.6.6; and
+- `deepagents==0.7.11` and `deepagents@1.13.2` predate upstream fixes that bind
+  permission decisions to symlink-resolved targets and constrain filesystem
+  search results to their approved scope.
+
+The affected LangGraph authenticated streaming path is not used by the default
+local, no-checkpointer worker, and the default SDK smokes have no provider
+transport. Those reachability limits reduce exposure but do not turn an
+affected lock into a qualified live runtime. Do not use either SDK lane for
+customer, live, or untrusted-repository work until new direct and transitive
+pins pass the complete controlled-upgrade procedure below.
 
 ## Controlled upgrade
 
@@ -111,10 +133,11 @@ end-to-end, and network-none TypeScript smokes. Never use a floating semver
 range or accept a local, Git, workspace, or alternate-registry dependency.
 
 This qualification is not a signed supply-chain attestation. Python evidence
-does not claim a vulnerability scan; TypeScript records the reviewed production
-`npm audit` result but does not treat it as a substitute for lock integrity or
-runtime isolation. Add stronger signature or vulnerability policy only as a
-separately designed gate.
+does not include an automated vulnerability scan; TypeScript records the
+reviewed production `npm audit` result but does not treat it as a substitute for
+lock integrity or runtime isolation. The separate manual advisory review above
+must remain a release gate until a deliberately designed Python advisory source
+and policy are approved.
 
 ## Rollback criteria
 

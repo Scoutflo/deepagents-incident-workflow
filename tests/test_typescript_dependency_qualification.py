@@ -190,6 +190,25 @@ class TypeScriptDependencyQualificationTests(unittest.TestCase):
             f"upstream request failed with HTTP 404: {url}",
         )
 
+    def test_online_advisory_gate_precedes_release_drift(self) -> None:
+        with (
+            mock.patch.object(
+                qualification,
+                "validate_online_npm_audit",
+                side_effect=qualification.QualificationError(
+                    "npm production advisory result changed: expected 0, found 1"
+                ),
+            ) as audit,
+            mock.patch.object(qualification, "upstream_json") as upstream,
+            self.assertRaisesRegex(
+                qualification.QualificationError,
+                "npm production advisory result changed",
+            ),
+        ):
+            qualification.validate_online()
+        audit.assert_called_once()
+        upstream.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

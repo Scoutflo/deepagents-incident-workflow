@@ -371,55 +371,8 @@ def validate() -> dict[str, Any]:
     }
 
 
-def validate_online() -> dict[str, Any]:
-    evidence = read_json(EVIDENCE)
-    for package_name, expected_version in sorted(EXPECTED_DEPENDENCIES.items()):
-        encoded = urllib.parse.quote(package_name, safe="")
-        metadata = upstream_json(f"https://registry.npmjs.org/{encoded}/latest")
-        if metadata.get("version") != expected_version:
-            raise QualificationError(
-                f"new npm release detected for {package_name}: "
-                f"expected {expected_version}, found {metadata.get('version')}"
-            )
-        if package_name == "deepagents":
-            distribution = metadata.get("dist")
-            if not isinstance(distribution, dict) or any(
-                distribution.get(field) != EXPECTED_SOURCE[evidence_field]
-                for field, evidence_field in (("tarball", "tarball"), ("integrity", "integrity"))
-            ):
-                raise QualificationError("published Deep Agents tarball metadata drifted")
-
-    encoded_tag = urllib.parse.quote(EXPECTED_SOURCE["tag"].removeprefix("refs/tags/"), safe="")
-    tag_ref = upstream_json(
-        "https://api.github.com/repos/langchain-ai/deepagentsjs/git/ref/tags/" + encoded_tag
-    )
-    tag_object = tag_ref.get("object")
-    if (
-        not isinstance(tag_object, dict)
-        or tag_object.get("type") != "tag"
-        or tag_object.get("sha") != EXPECTED_SOURCE["tag_object"]
-    ):
-        raise QualificationError("Deep Agents TypeScript source tag object drifted")
-    tag = upstream_json(
-        "https://api.github.com/repos/langchain-ai/deepagentsjs/git/tags/"
-        + EXPECTED_SOURCE["tag_object"]
-    )
-    target = tag.get("object")
-    if (
-        not isinstance(target, dict)
-        or target.get("type") != "commit"
-        or target.get("sha") != EXPECTED_SOURCE["commit"]
-    ):
-        raise QualificationError("Deep Agents TypeScript source tag commit drifted")
-
-    for record in evidence["documentation"]:
-        payload = upstream_bytes(record["url"])
-        if (
-            len(payload) != record["bytes"]
-            or hashlib.sha256(payload).hexdigest() != record["sha256"]
-        ):
-            raise QualificationError(f"official documentation changed: {record['url']}")
-
+def validate_online_npm_audit(evidence: dict[str, Any]) -> int:
+    """Run the security-advisory gate before ordinary release drift checks."""
     node = shutil.which("node")
     npm = shutil.which("npm")
     if node is None or npm is None:
@@ -486,6 +439,62 @@ def validate_online() -> dict[str, Any]:
                 "npm production advisory result changed: "
                 f"expected {expected_total}, found {vulnerability_total}"
             )
+    return vulnerability_total
+
+
+def validate_online() -> dict[str, Any]:
+    evidence = read_json(EVIDENCE)
+    # A newer package release must not prevent detection of an advisory against
+    # the exact lock that users can still install from this repository.
+    vulnerability_total = validate_online_npm_audit(evidence)
+
+    for package_name, expected_version in sorted(EXPECTED_DEPENDENCIES.items()):
+        encoded = urllib.parse.quote(package_name, safe="")
+        metadata = upstream_json(f"https://registry.npmjs.org/{encoded}/latest")
+        if metadata.get("version") != expected_version:
+            raise QualificationError(
+                f"new npm release detected for {package_name}: "
+                f"expected {expected_version}, found {metadata.get('version')}"
+            )
+        if package_name == "deepagents":
+            distribution = metadata.get("dist")
+            if not isinstance(distribution, dict) or any(
+                distribution.get(field) != EXPECTED_SOURCE[evidence_field]
+                for field, evidence_field in (("tarball", "tarball"), ("integrity", "integrity"))
+            ):
+                raise QualificationError("published Deep Agents tarball metadata drifted")
+
+    encoded_tag = urllib.parse.quote(EXPECTED_SOURCE["tag"].removeprefix("refs/tags/"), safe="")
+    tag_ref = upstream_json(
+        "https://api.github.com/repos/langchain-ai/deepagentsjs/git/ref/tags/" + encoded_tag
+    )
+    tag_object = tag_ref.get("object")
+    if (
+        not isinstance(tag_object, dict)
+        or tag_object.get("type") != "tag"
+        or tag_object.get("sha") != EXPECTED_SOURCE["tag_object"]
+    ):
+        raise QualificationError("Deep Agents TypeScript source tag object drifted")
+    tag = upstream_json(
+        "https://api.github.com/repos/langchain-ai/deepagentsjs/git/tags/"
+        + EXPECTED_SOURCE["tag_object"]
+    )
+    target = tag.get("object")
+    if (
+        not isinstance(target, dict)
+        or target.get("type") != "commit"
+        or target.get("sha") != EXPECTED_SOURCE["commit"]
+    ):
+        raise QualificationError("Deep Agents TypeScript source tag commit drifted")
+
+    for record in evidence["documentation"]:
+        payload = upstream_bytes(record["url"])
+        if (
+            len(payload) != record["bytes"]
+            or hashlib.sha256(payload).hexdigest() != record["sha256"]
+        ):
+            raise QualificationError(f"official documentation changed: {record['url']}")
+
     return {
         "online_checked": True,
         "packages": len(EXPECTED_DEPENDENCIES),

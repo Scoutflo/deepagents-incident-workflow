@@ -8,6 +8,18 @@ capabilities.
 
 ## Current compatibility status
 
+The latest upstream CLI reviewed on 2026-11-16 is
+`deepagents-code==0.2.8` at source commit
+`1425cf0b7c5e88bff8735778af82cf5c90564085`. It requires Python 3.14,
+pins `deepagents==0.7.38`, and still advertises persistent memory, skills,
+subagents, web access, shell/tool approvals, durable SQLite sessions, MCP,
+hooks, extensions, and local or remote sandbox integrations. Its own threat
+model states that non-interactive mode can mutate files and make permitted
+network requests without human approval, and that the local backend is not
+confined to the project by default. Those are product features, but they do not
+satisfy this workflow's exact six-tool, ephemeral-state, and network boundary.
+The CLI lane therefore remains disabled.
+
 The reviewed `deepagents-code==0.1.68` CLI is not used by the workflow. Its
 normal runtime includes a local client/server process, SQLite-backed sessions,
 memory and instruction discovery, skills, a general-purpose subagent, goal

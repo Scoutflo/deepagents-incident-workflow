@@ -202,6 +202,41 @@ cleanup. A component-level smoke cannot substitute for this composed proof.
   images exceed their hash-bound vulnerability baselines. No baseline or image
   digest was changed.
 
+## Upstream review: 2026-11-16
+
+- `./scripts/run-local.sh test` passed 180 tests with the two optional
+  base-interpreter SDK-import tests skipped as designed. The two-attempt
+  `retry-success` run, independent verification, disposable service scenario,
+  and cleanup passed.
+- Python and TypeScript offline dependency qualification, direct SDK smokes,
+  controller-to-worker smokes, and network-disabled Docker smokes passed. Both
+  lanes exposed exactly six tools and recorded zero network attempts; the
+  TypeScript worker's 13 tests also passed.
+- The ten reusable controller controls remain present in both SDK lanes:
+  independent diagnosis, strict readiness/path binding, exact incident paths,
+  held-out retry, exact nullable usage, retained verification, path redaction,
+  a closed sanitized SHA-256 manifest, fail-closed Docker preflight, and honest
+  synthetic-only qualification language.
+- Current upstream releases are `deepagents==0.7.38`,
+  `deepagents@1.16.5`, and `deepagents-code==0.2.8`. The SDK releases contain
+  path/symlink hardening relevant to this boundary; the CLI still has broader
+  persistent, shell, network, extension, and session surfaces and remains out
+  of scope.
+- The exact Python locks contain versions affected by
+  GHSA-3fx2-cqw9-xr3c. The exact TypeScript lock contains a version affected by
+  GHSA-mrhx-c7xc-m3w5, which the production-only npm audit reports as one HIGH
+  vulnerability. Neither lock is approved for live or customer use.
+- The Python online comparison also fails closed because an official recorded
+  documentation URL now returns HTTP 404. The image-vulnerability exception
+  expired on 2026-09-18. No dependency pin, evidence snapshot, image digest, or
+  exception was changed without a complete requalification.
+- The TypeScript online comparison now reaches the advisory gate first and
+  fails with one production vulnerability. The public-surface scan, Ruff
+  0.12.12, and `git diff --check` passed.
+- LangSmith's current privacy guidance confirms that traces may include graph
+  state, prompts, and model activity and that tracing is environment-controlled.
+  The workflow continues to strip tracing state and provides no LangSmith lane.
+
 ## Interpretation
 
 Passing these checks demonstrates the synthetic reference boundary on the tested host. It does not certify a model provider, Docker/kernel implementation, third-party sandbox, customer repository, live connector, or deployment system. Each such integration requires its own documented threat model and qualification evidence.

@@ -4,6 +4,18 @@ Deep Agents Incident Workflow is a local-first reference implementation for boun
 
 This is an independent, experimental community project. It is not affiliated with or endorsed by LangChain, Inc. The default workflow is synthetic and makes no model request.
 
+> [!CAUTION]
+> The 2026-11-16 upstream review found release blockers in the currently
+> qualified dependency graphs. The Python lock contains `langgraph==1.2.11`
+> and `langgraph-sdk==0.4.4`, which are in the affected ranges for
+> [GHSA-3fx2-cqw9-xr3c](https://github.com/advisories/GHSA-3fx2-cqw9-xr3c).
+> The TypeScript lock contains `zod@4.4.3`, which is in the affected range for
+> [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
+> Both Deep Agents SDK pins also predate upstream symlink/path-hardening fixes.
+> Keep this checkout to local synthetic evaluation; do not use either SDK lane
+> for customer, live, or untrusted-repository work until a replacement lock is
+> fully qualified.
+
 ## Trust boundary
 
 ```mermaid

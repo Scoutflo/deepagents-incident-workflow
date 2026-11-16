@@ -56,6 +56,17 @@ arguments, tool output, and model responses.
 
 ## Upstream version boundary
 
+As of 2026-11-16, the latest upstream releases are Python
+`deepagents==0.7.38` at commit
+`c858b3641b13fb3f40fe3a12515517b81fb8a744` and TypeScript
+`deepagents@1.16.5` at commit
+`8dfe78a50ba2f346ec0782e7d259656d3b3d60ca`. They include relevant
+symlink-resolution, path-permission, search-scope, and irregular-file fixes.
+They are review targets, not qualified replacements: the API, complete
+dependency graphs, worker digests, provider adapters, and both network-none
+execution lanes still require the controlled upgrade in
+[Dependency qualification](dependency-qualification.md).
+
 The qualified Python runtime uses:
 
 - `deepagents==0.7.11`;

@@ -25,6 +25,10 @@ python3 scripts/check-image-vulnerabilities.py
 Refresh an image and requalify the full workflow before changing the baseline.
 Do not extend an exception solely to make CI pass.
 
+That exception date has passed. The image baseline is release-blocking until
+the pinned images and every changed finding are reviewed and the complete
+workflow is requalified; this document does not authorize extending it.
+
 Python 3.11/3.12 and TypeScript runtime dependencies are fully version- and
 integrity-locked.
 `security/dependency-qualification.json` binds the lockfiles to official PyPI
@@ -44,6 +48,14 @@ verified per-run cleanup. Dependency-update pull requests remain manual and
 disabled by default; CI and the scheduled read-only drift job cannot silently
 widen runtime versions. See `docs/dependency-qualification.md` for upgrade and
 rollback rules.
+
+The 2026-11-16 dependency review also found affected Python LangGraph versions
+under GHSA-3fx2-cqw9-xr3c and `zod@4.4.3` under
+GHSA-mrhx-c7xc-m3w5. The current Deep Agents SDK pins predate upstream
+symlink/path-hardening fixes. Network isolation, exact host-derived patches,
+and controller verification remain useful layers, but they do not clear those
+release blockers. The pinned SDK environments are synthetic-test evidence only
+until replacement locks complete the controlled qualification.
 
 The pinned Node base currently carries reviewed upstream findings, including a
 critical finding in npm's bundled build tooling. Development dependencies are

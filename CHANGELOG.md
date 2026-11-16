@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Made the TypeScript online advisory check run before ordinary release-drift
+  checks, so a newer package cannot mask an advisory against the installable
+  lock, and documented the 2026-11-16 blocked dependency state.
 - Added first-class TypeScript SDK support on Node 22.23.2 with
   `deepagents@1.13.2`, the same six-tool boundary and controller-owned
   verification path as Python, an integrity-locked npm graph, a digest-bound
