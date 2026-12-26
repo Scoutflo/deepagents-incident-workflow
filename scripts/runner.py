@@ -362,10 +362,10 @@ DEEPAGENTS_PROVIDER_PACKAGES = {
         "openai": ("langchain-openai", "1.8.11"),
     },
     "typescript": {
-        "anthropic": ("@langchain/anthropic", "1.6.5"),
-        "google_genai": ("@langchain/google-genai", "2.3.6"),
-        "ollama": ("@langchain/ollama", "1.3.0"),
-        "openai": ("@langchain/openai", "1.8.4"),
+        "anthropic": ("@langchain/anthropic", "1.6.12"),
+        "google_genai": ("@langchain/google-genai", "2.3.12"),
+        "ollama": ("@langchain/ollama", "1.3.2"),
+        "openai": ("@langchain/openai", "1.9.1"),
     },
 }
 VERIFIER_RECEIPT_VERSION = 1

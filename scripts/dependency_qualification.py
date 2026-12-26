@@ -609,9 +609,7 @@ def capture_snapshot(documentation: dict[str, Any] | None = None) -> dict[str, A
             "pypi_latest": latest,
             "git_refs": refs,
             "source_paths": source_paths,
-            "documentation": (
-                documentation_snapshot() if documentation is None else documentation
-            ),
+            "documentation": (documentation_snapshot() if documentation is None else documentation),
         },
     }
 

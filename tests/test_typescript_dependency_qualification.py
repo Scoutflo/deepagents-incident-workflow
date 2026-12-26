@@ -22,8 +22,8 @@ class TypeScriptDependencyQualificationTests(unittest.TestCase):
         result = qualification.validate()
         self.assertTrue(result["ok"])
         self.assertEqual(result["node_version"], "22.23.2")
-        self.assertEqual(result["deepagents_version"], "1.16.5")
-        self.assertEqual(result["package_count"], 82)
+        self.assertEqual(result["deepagents_version"], "1.18.0")
+        self.assertEqual(result["package_count"], 83)
 
     def test_lock_rejects_non_registry_source(self) -> None:
         lock = qualification.read_json(qualification.PACKAGE_LOCK)

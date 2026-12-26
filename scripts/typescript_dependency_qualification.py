@@ -31,29 +31,29 @@ ALLOWED_LICENSES = {"Apache-2.0", "ISC", "MIT", "Unlicense"}
 ALLOWED_UPSTREAM_HOSTS = {"api.github.com", "docs.langchain.com", "registry.npmjs.org"}
 MAX_UPSTREAM_BYTES = 2 * 1024 * 1024
 EXPECTED_DEPENDENCIES = {
-    "@langchain/anthropic": "1.6.5",
-    "@langchain/core": "1.4.1",
-    "@langchain/google-genai": "2.3.6",
-    "@langchain/langgraph": "1.7.4",
-    "@langchain/langgraph-checkpoint": "1.2.2",
-    "@langchain/langgraph-sdk": "1.16.0",
-    "@langchain/ollama": "1.3.0",
-    "@langchain/openai": "1.8.4",
-    "deepagents": "1.16.5",
-    "langchain": "1.6.6",
-    "langsmith": "0.12.0",
+    "@langchain/anthropic": "1.6.12",
+    "@langchain/core": "1.5.7",
+    "@langchain/google-genai": "2.3.12",
+    "@langchain/langgraph": "1.8.2",
+    "@langchain/langgraph-checkpoint": "1.2.3",
+    "@langchain/langgraph-sdk": "1.18.3",
+    "@langchain/ollama": "1.3.2",
+    "@langchain/openai": "1.9.1",
+    "deepagents": "1.18.0",
+    "langchain": "1.6.14",
+    "langsmith": "0.16.2",
 }
-EXPECTED_DEV_DEPENDENCIES = {"@types/node": "22.20.5", "typescript": "7.0.2"}
+EXPECTED_DEV_DEPENDENCIES = {"@types/node": "22.20.8", "typescript": "7.1.2"}
 EXPECTED_SOURCE = {
     "repository": "https://github.com/langchain-ai/deepagentsjs",
-    "tag": "refs/tags/deepagents@1.16.5",
+    "tag": "refs/tags/deepagents@1.18.0",
     "tag_target_type": "commit",
-    "tag_target": "8dfe78a50ba2f346ec0782e7d259656d3b3d60ca",
-    "commit": "8dfe78a50ba2f346ec0782e7d259656d3b3d60ca",
-    "tarball": "https://registry.npmjs.org/deepagents/-/deepagents-1.16.5.tgz",
+    "tag_target": "8d8c4e61cabfa31a9a2b9a22371018aa866d30da",
+    "commit": "8d8c4e61cabfa31a9a2b9a22371018aa866d30da",
+    "tarball": "https://registry.npmjs.org/deepagents/-/deepagents-1.18.0.tgz",
     "integrity": (
-        "sha512-b8Nu8D7LSkO0o6wXJZF9NRG6uKNIoHTiWjqzMWCk8+8GwbZbaL5/71VTfNRhs"
-        "zVr+XOIbVRaJU1fx+x82/yzjw=="
+        "sha512-YC1PhWPMVVH/ahFFeYudXpYg8efocHSWQQ3fUPIKhnh410Ajl7pCdq9Cv4MDH"
+        "NJYx3xEhbYXj2enpb/SOC5cBQ=="
     ),
 }
 
