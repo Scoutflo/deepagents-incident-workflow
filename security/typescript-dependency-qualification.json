@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
-  "captured_at": "2026-11-16T04:11:21Z",
+  "captured_at": "2026-12-26T04:20:00Z",
   "runtime": {
     "node_version": "22.23.2",
     "npm_version": "10.9.8",
-    "deepagents_version": "1.16.5"
+    "deepagents_version": "1.18.0"
   },
   "lock": {
     "path": "typescript-runtime/package-lock.json",
-    "sha256": "63d44c173b2ccdb0c9be58c421fbb1f3d030e9560779f921c31085a38652a750",
+    "sha256": "2321ac45c0a967d9c488615b40925a83348e11edbde6a14157b97407a98b338b",
     "lockfile_version": 3,
-    "package_count": 82,
+    "package_count": 83,
     "registry": "https://registry.npmjs.org/",
     "install_scripts": 0,
     "license_counts": {
-      "Apache-2.0": 25,
+      "Apache-2.0": 26,
       "ISC": 3,
       "MIT": 53,
       "Unlicense": 1
@@ -22,23 +22,23 @@
   },
   "source": {
     "repository": "https://github.com/langchain-ai/deepagentsjs",
-    "tag": "refs/tags/deepagents@1.16.5",
+    "tag": "refs/tags/deepagents@1.18.0",
     "tag_target_type": "commit",
-    "tag_target": "8dfe78a50ba2f346ec0782e7d259656d3b3d60ca",
-    "commit": "8dfe78a50ba2f346ec0782e7d259656d3b3d60ca",
-    "tarball": "https://registry.npmjs.org/deepagents/-/deepagents-1.16.5.tgz",
-    "integrity": "sha512-b8Nu8D7LSkO0o6wXJZF9NRG6uKNIoHTiWjqzMWCk8+8GwbZbaL5/71VTfNRhszVr+XOIbVRaJU1fx+x82/yzjw=="
+    "tag_target": "8d8c4e61cabfa31a9a2b9a22371018aa866d30da",
+    "commit": "8d8c4e61cabfa31a9a2b9a22371018aa866d30da",
+    "tarball": "https://registry.npmjs.org/deepagents/-/deepagents-1.18.0.tgz",
+    "integrity": "sha512-YC1PhWPMVVH/ahFFeYudXpYg8efocHSWQQ3fUPIKhnh410Ajl7pCdq9Cv4MDHNJYx3xEhbYXj2enpb/SOC5cBQ=="
   },
   "documentation": [
     {
       "url": "https://docs.langchain.com/oss/deepagents/code/overview.md",
-      "bytes": 3583,
-      "sha256": "96cb8086fef7f3dfcf7dcca9a459cccb77a5465446fd9cb3d1f9dde5a2e73bdc"
+      "bytes": 3961,
+      "sha256": "5b196d5e64821c662cdd7c590d92b98ac0a04fbd9539622e39e7b2e95887c9c6"
     },
     {
       "url": "https://docs.langchain.com/oss/javascript/deepagents/overview.md",
-      "bytes": 25323,
-      "sha256": "bcfdbd41e358fdb7200e4c2799430c3fcfb75d691991e0fb9fbe05225d67f8e4"
+      "bytes": 27135,
+      "sha256": "bfad3770a73b44fec793cd4ae10fd6d2021d4508dc8d09e2fe34eda426b4e2a5"
     }
   ],
   "audit": {

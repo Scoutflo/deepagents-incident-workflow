@@ -71,6 +71,12 @@ chmod 700 "${temporary_dir}/home" "${temporary_dir}/uv-cache"
 for python_version in 3.11 3.12; do
   suffix="${python_version/./}"
   output="${temporary_dir}/deepagents-py${suffix}-universal.lock"
+  # The qualified graph requires CPython 3.11.5 or newer on the 3.11 line.
+  # Resolving from that floor keeps exactly one version per package.
+  resolver_python_version="${python_version}"
+  if [[ "${python_version}" == "3.11" ]]; then
+    resolver_python_version="3.11.5"
+  fi
   env -i \
     "HOME=${temporary_dir}/home" \
     "LANG=${LANG:-C.UTF-8}" \
@@ -80,7 +86,7 @@ for python_version in 3.11 3.12; do
     "${uv_bin}" --no-config pip compile "${repository_root}/pyproject.toml" \
       --extra deepagents \
       --universal \
-      --python-version "${python_version}" \
+      --python-version "${resolver_python_version}" \
       --generate-hashes \
       --no-build \
       --no-sources \

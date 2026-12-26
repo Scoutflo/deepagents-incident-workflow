@@ -246,7 +246,7 @@ if len(DEEPAGENTS_REQUIRED_TEST_ARGV) > 20 or any(
     raise RuntimeError("trusted workflow policy required test argv is too large")
 DEEPAGENTS_REQUIRED_TEST = shlex.join(DEEPAGENTS_REQUIRED_TEST_ARGV)
 CANDIDATE_TEST_IMAGE = (
-    "python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
+    "python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc"
 )
 CANDIDATE_TEST_ENVIRONMENT = (
     "HOME=/tmp",
@@ -356,16 +356,16 @@ DEEPAGENTS_PROVIDER_OPTIONAL_ENVIRONMENT = {
 }
 DEEPAGENTS_PROVIDER_PACKAGES = {
     "python": {
-        "anthropic": ("langchain-anthropic", "1.7.10"),
-        "google_genai": ("langchain-google-genai", "4.5.0"),
-        "ollama": ("langchain-ollama", "1.1.0"),
-        "openai": ("langchain-openai", "1.8.0"),
+        "anthropic": ("langchain-anthropic", "1.9.3"),
+        "google_genai": ("langchain-google-genai", "4.6.1"),
+        "ollama": ("langchain-ollama", "1.2.0"),
+        "openai": ("langchain-openai", "1.8.11"),
     },
     "typescript": {
-        "anthropic": ("@langchain/anthropic", "1.6.5"),
-        "google_genai": ("@langchain/google-genai", "2.3.6"),
-        "ollama": ("@langchain/ollama", "1.3.0"),
-        "openai": ("@langchain/openai", "1.8.4"),
+        "anthropic": ("@langchain/anthropic", "1.6.12"),
+        "google_genai": ("@langchain/google-genai", "2.3.12"),
+        "ollama": ("@langchain/ollama", "1.3.2"),
+        "openai": ("@langchain/openai", "1.9.1"),
     },
 }
 VERIFIER_RECEIPT_VERSION = 1

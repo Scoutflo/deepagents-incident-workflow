@@ -35,15 +35,15 @@
     "default_sdk_language": "python",
     "runtimes": {
       "python": {
-        "sdk_version": "0.7.38",
+        "sdk_version": "0.7.56",
         "worker": "scripts/deepagents_worker.py"
       },
       "typescript": {
-        "sdk_version": "1.16.5",
+        "sdk_version": "1.18.0",
         "node_version": "22.23.2",
         "worker_source": "typescript-runtime/src/deepagents_worker.ts",
         "package_lock": "typescript-runtime/package-lock.json",
-        "worker_build_sha256": "a672f8eb39281b466c7914edbfd0a3bf8d5b6535ee36d2b54780dffdc73826ed"
+        "worker_build_sha256": "21199b7725932a80531d0441d555088a074ba2b43fb4793ac9a30b9b8593ac47"
       }
     },
     "allowed_filesystem_tools": [

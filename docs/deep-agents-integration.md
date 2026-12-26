@@ -8,8 +8,8 @@ packages and are not vendored.
 ## Why the SDK is the integration point
 
 The SDKs let the controller construct the exact agent used for an attempt. The
-Python worker uses `deepagents==0.7.38`; the TypeScript worker uses
-`deepagents@1.16.5`. Both create:
+Python worker uses `deepagents==0.7.56`; the TypeScript worker uses
+`deepagents@1.18.0`. Both create:
 
 - a disposable `FilesystemBackend` in virtual-root mode;
 - only `ls`, `read_file`, `write_file`, `edit_file`, `glob`, and `grep`;
@@ -56,11 +56,11 @@ arguments, tool output, and model responses.
 
 ## Upstream version boundary
 
-As of 2026-11-16, the qualified upstream releases are Python
-`deepagents==0.7.38` at commit
-`c858b3641b13fb3f40fe3a12515517b81fb8a744` and TypeScript
-`deepagents@1.16.5` at commit
-`8dfe78a50ba2f346ec0782e7d259656d3b3d60ca`. They include relevant
+As of 2026-12-26, the qualified upstream releases are Python
+`deepagents==0.7.56` at commit
+`a24a2dd8022bd6a37ed6aab753b13e1b724b0a66` and TypeScript
+`deepagents@1.18.0` at commit
+`8d8c4e61cabfa31a9a2b9a22371018aa866d30da`. They include relevant
 symlink-resolution, path-permission, search-scope, and irregular-file fixes.
 The API, complete dependency graphs, worker digests, provider adapters, and
 both network-none execution lanes are bound by the controlled qualification in
@@ -68,10 +68,10 @@ both network-none execution lanes are bound by the controlled qualification in
 
 The qualified Python runtime uses:
 
-- `deepagents==0.7.38`;
-- `langgraph==1.2.22`;
-- `langchain==1.5.0`;
-- `langsmith==0.14.17`; and
+- `deepagents==0.7.56`;
+- `langgraph==1.3.6`;
+- `langchain==1.7.1`;
+- `langsmith==0.18.3`; and
 - exact provider-adapter versions recorded in the dependency qualification
   evidence.
 
@@ -81,16 +81,16 @@ for reproduction, upgrade, and rollback instructions.
 
 The qualified TypeScript runtime uses Node 22.23.2 and npm 10.9.8 with:
 
-- `deepagents@1.16.5`;
-- `langchain@1.6.6`;
-- `@langchain/core@1.4.1`;
-- `@langchain/langgraph@1.7.4`;
-- `langsmith@0.12.0`; and
+- `deepagents@1.18.0`;
+- `langchain@1.6.14`;
+- `@langchain/core@1.5.7`;
+- `@langchain/langgraph@1.8.2`;
+- `langsmith@0.16.2`; and
 - exact OpenAI, Anthropic, Google GenAI, and Ollama adapters recorded in the
   TypeScript qualification evidence.
 
 Its lockfile v3 records every transitive registry URL and integrity digest. The
-installer disables lifecycle scripts, compiles with `typescript@7.0.2`, and
+installer disables lifecycle scripts, compiles with `typescript@7.1.2`, and
 requires the generated worker digest to match controller policy.
 
 ## What remains authoritative

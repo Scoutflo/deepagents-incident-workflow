@@ -5,13 +5,13 @@ Deep Agents Incident Workflow is a local-first reference implementation for boun
 This is an independent, experimental community project. It is not affiliated with or endorsed by LangChain, Inc. The default workflow is synthetic and makes no model request.
 
 > [!CAUTION]
-> The 2026-11-16 controlled refresh qualifies `deepagents==0.7.38` and
-> `deepagents@1.16.5` for this repository's scripted, local synthetic lanes.
+> The 2026-12-26 controlled refresh qualifies `deepagents==0.7.56` and
+> `deepagents@1.18.0` for this repository's scripted, local synthetic lanes.
 > The exact Python versions have zero findings in the captured GitHub Advisory
 > Database queries, and the TypeScript production lock has zero `npm audit`
 > findings. Digest-pinned runtime and service images still contain reviewed
 > upstream findings under a synthetic-only exception that expires on
-> 2026-12-16. This evidence does not qualify a live model provider, customer
+> 2027-01-25. This evidence does not qualify a live model provider, customer
 > repository, untrusted input, or production runtime.
 
 ## Trust boundary
@@ -35,8 +35,8 @@ The central rule is: **Deep Agents proposes; the controller decides.** Model tex
 ## Included
 
 - Success, retry-success, exhaustion, timeout, prompt-injection, early-exit, forged-success, crash, and verifier-timeout regressions.
-- First-class Python (`deepagents==0.7.38`) and TypeScript
-  (`deepagents@1.16.5`) SDK adapters that start a fresh process for every
+- First-class Python (`deepagents==0.7.56`) and TypeScript
+  (`deepagents@1.18.0`) SDK adapters that start a fresh process for every
   attempt and feed the same controller-owned verification path.
 - A virtual-root `FilesystemBackend` with explicit allow/deny permissions and only `ls`, `read_file`, `write_file`, `edit_file`, `glob`, and `grep`.
 - No agent shell, deletion, network tool, MCP, subagent, skill discovery, long-term memory, checkpointer, store, hook, plugin, or LangSmith tracing in the default integration.

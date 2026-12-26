@@ -2,8 +2,8 @@
 
 ## Qualification target
 
-The workflow targets Python 3.11/3.12 with `deepagents==0.7.38` and Node
-22.23.2 with `deepagents@1.16.5`. Candidate execution remains in the same
+The workflow targets Python 3.11/3.12 with `deepagents==0.7.56` and Node
+22.23.2 with `deepagents@1.18.0`. Candidate execution remains in the same
 digest-pinned Python 3.12 Alpine verifier regardless of SDK language. The
 default validation path uses no paid model and no live system.
 
@@ -151,17 +151,21 @@ candidate contract, pinned Docker tests, trusted verifier receipts, clean
 reapply, draft delivery, independent `verify_run`, and ownership-checked
 cleanup. A component-level smoke cannot substitute for this composed proof.
 
-## Qualification snapshot: 2026-11-16
+## Qualification snapshot: 2026-12-26
 
-- `./scripts/run-local.sh test` passed 187 tests with the two optional
-  base-interpreter SDK-import tests skipped as designed.
+These checks ran on GitHub-hosted Linux AMD64 runners for the maintenance
+branch, not on a maintainer workstation.
+
+- `./scripts/run-local.sh test` ran 190 tests on each of Python 3.11 and
+  3.12 without a failure; the two optional base-interpreter SDK-import tests
+  were skipped as designed.
 - The TypeScript worker suite passed all 14 tests.
 - Offline and online dependency qualification passed for both 63-package locks,
   exact PyPI artifacts and licenses, exact source tags/commits, zero
   exact-version GitHub Advisory Database findings, and the current 36-page
   Python plus 17-page Code documentation inventories.
-- TypeScript qualification passed for the 82-package integrity lock, exact
-  `deepagents@1.16.5` tarball and source commit, zero lifecycle scripts, and a
+- TypeScript qualification passed for the 83-package integrity lock, exact
+  `deepagents@1.18.0` tarball and source commit, zero lifecycle scripts, and a
   zero-finding production `npm audit`.
 - Both exact SDK runtimes passed their direct, controller-to-worker, and
   network-disabled Docker smokes. Each exposed exactly six tools, rejected
@@ -172,13 +176,13 @@ cleanup. A component-level smoke cannot substitute for this composed proof.
 - The refreshed disposable PostgreSQL/Kafka/OpenSearch scenario passed
   controller-owned verification and cleanup. Trivy 0.70.0 matched all five
   reviewed, hash-bound finding sets under the synthetic-only exceptions through
-  2026-12-16.
+  2027-01-25.
 - The ten reusable controller controls remain present in both SDK lanes:
   independent diagnosis, strict readiness/path binding, exact incident paths,
   held-out retry, exact nullable usage, retained verification, path redaction,
   a closed sanitized SHA-256 manifest, fail-closed Docker preflight, and honest
   synthetic-only qualification language.
-- `deepagents-code==0.2.8` remains review-only. The CLI's broader persistent,
+- `deepagents-code==0.2.30` remains review-only. The CLI's broader persistent,
   shell, network, extension, and session surfaces are not an execution lane.
 - Public-surface, Ruff 0.12.12 lint/format, and `git diff --check` gates passed.
 - No paid provider call or live/customer qualification was performed.

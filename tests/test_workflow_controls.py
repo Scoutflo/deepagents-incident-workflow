@@ -252,8 +252,8 @@ class WorkflowControlTests(unittest.TestCase):
                 },
                 "opensearch": {
                     "image": (
-                        "opensearchproject/opensearch:3.9.0@sha256:"
-                        "3bf4fe26aeb9f7b03c0ebcb1302bb24e855ee6b89fd926d26a71a83ef6f7e076"
+                        "opensearchproject/opensearch:3.10.1@sha256:"
+                        "e4376b22e50c281676aba06a35eefcb28c6481d956ac751c71f2a4551eb4a108"
                     )
                 },
                 "verifier": {
@@ -343,7 +343,7 @@ class WorkflowControlTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, "29.0.0|arm64\n", "")
             if args[:3] == ["docker", "image", "inspect"]:
                 return subprocess.CompletedProcess(args, 1, "", "missing")
-            return subprocess.CompletedProcess(args, 0, "0.7.38\n", "")
+            return subprocess.CompletedProcess(args, 0, "0.7.56\n", "")
 
         with (
             mock.patch.object(runner.Path, "cwd", return_value=runner.PACKAGE_ROOT),

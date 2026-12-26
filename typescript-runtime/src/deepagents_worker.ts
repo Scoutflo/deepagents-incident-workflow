@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 
 import type { CreateDeepAgentParams, FilesystemPermission } from "deepagents";
 
-export const EXPECTED_DEEPAGENTS_VERSION = "1.16.5";
+export const EXPECTED_DEEPAGENTS_VERSION = "1.18.0";
 export const EXPECTED_NODE_VERSION = "22.23.2";
 export const MAX_REQUEST_BYTES = 128 * 1024;
 export const MAX_FINAL_RESPONSE_BYTES = 32 * 1024;
@@ -39,14 +39,14 @@ export const FORBIDDEN_TOOLS = [
 ] as const;
 
 export const PROVIDER_PACKAGES = {
-  anthropic: { name: "@langchain/anthropic", version: "1.6.5", prefix: "anthropic" },
+  anthropic: { name: "@langchain/anthropic", version: "1.6.12", prefix: "anthropic" },
   google_genai: {
     name: "@langchain/google-genai",
-    version: "2.3.6",
+    version: "2.3.12",
     prefix: "google-genai",
   },
-  ollama: { name: "@langchain/ollama", version: "1.3.0", prefix: "ollama" },
-  openai: { name: "@langchain/openai", version: "1.8.4", prefix: "openai" },
+  ollama: { name: "@langchain/ollama", version: "1.3.2", prefix: "ollama" },
+  openai: { name: "@langchain/openai", version: "1.9.1", prefix: "openai" },
 } as const;
 
 const REQUEST_REQUIRED_FIELDS = new Set([

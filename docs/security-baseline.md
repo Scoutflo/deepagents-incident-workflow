@@ -14,7 +14,7 @@ and are destroyed after the run. This is not a production exception.
 
 The exact finding sets are hash-bound in
 `security/image-vulnerability-baseline.json`. The current 30-day exceptions
-expire on 2026-12-16.
+expire on 2027-01-25.
 The check fails when a pin changes, a finding is added or altered, the scanner
 version changes, or the exception expires:
 
@@ -25,10 +25,10 @@ python3 scripts/check-image-vulnerabilities.py
 Refresh an image and requalify the full workflow before changing the baseline.
 Do not extend an exception solely to make CI pass.
 
-The 2026-11-16 Trivy 0.70.0 record binds the current finding sets: Python
-Alpine has 0 critical/16 high, Node Alpine has 1 critical/15 high, PostgreSQL
-has 1 critical/25 high, Kafka has 1 critical/7 high, and OpenSearch has
-0 critical/82 high. The exception text records the specific upstream residual
+The 2026-12-26 Trivy 0.70.0 record binds the current finding sets: Python
+Alpine has 0 critical/4 high, Node Alpine has 2 critical/50 high, PostgreSQL
+has 1 critical/51 high, Kafka has 1 critical/27 high, and OpenSearch has
+2 critical/10 high. The exception text records the specific upstream residual
 risk and applies only to the credential-free, synthetic, disposable lanes.
 
 Python 3.11/3.12 and TypeScript runtime dependencies are fully version- and
@@ -51,15 +51,15 @@ disabled by default; CI and the scheduled read-only drift job cannot silently
 widen runtime versions. See `docs/dependency-qualification.md` for upgrade and
 rollback rules.
 
-The 2026-11-16 dependency refresh replaced the affected LangGraph and Zod
+The 2026-12-26 dependency refresh replaced the affected orjson and wcmatch
 versions. Exact-version GitHub Advisory Database queries report zero findings
 for all 63 Python lock entries, and the TypeScript production lock reports zero
 `npm audit` vulnerabilities. Those results complement rather than replace the
 image baseline, network isolation, exact host-derived patch checks, and
 controller-owned verification.
 
-The pinned Node base currently carries reviewed upstream findings, including a
-critical finding in npm's bundled build tooling. Development dependencies are
+The pinned Node base currently carries reviewed upstream findings, including two
+critical findings in npm's bundled build tooling. Development dependencies are
 pruned and npm, Corepack, Yarn, source files, and compiler inputs are removed
 from the final TypeScript smoke image before execution. That container is
 synthetic-only, network-disabled, read-only, and unprivileged; the time-bounded

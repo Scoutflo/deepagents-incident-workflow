@@ -7,7 +7,7 @@ name = "deepagents-incident-workflow"
 version = "0.1.0"
 description = "A local-first reference workflow for bounded AI incident remediation with Deep Agents"
 readme = "README.md"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11.5,<3.13"
 license = { file = "LICENSE" }
 authors = [
   { name = "Deep Agents Incident Workflow contributors" }
@@ -24,11 +24,11 @@ dependencies = []
 
 [project.optional-dependencies]
 deepagents = [
-  "deepagents==0.7.38",
-  "langchain-anthropic==1.7.10",
-  "langchain-google-genai==4.5.0",
-  "langchain-ollama==1.1.0",
-  "langchain-openai==1.8.0"
+  "deepagents==0.7.56",
+  "langchain-anthropic==1.9.3",
+  "langchain-google-genai==4.6.1",
+  "langchain-ollama==1.2.0",
+  "langchain-openai==1.8.11"
 ]
 
 [tool.ruff]
