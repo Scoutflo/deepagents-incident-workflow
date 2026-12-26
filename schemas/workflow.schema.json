@@ -58,7 +58,7 @@
               "additionalProperties": false,
               "required": ["sdk_version", "worker"],
               "properties": {
-                "sdk_version": {"const": "0.7.38"},
+                "sdk_version": {"const": "0.7.56"},
                 "worker": {"const": "scripts/deepagents_worker.py"}
               }
             },

@@ -356,10 +356,10 @@ DEEPAGENTS_PROVIDER_OPTIONAL_ENVIRONMENT = {
 }
 DEEPAGENTS_PROVIDER_PACKAGES = {
     "python": {
-        "anthropic": ("langchain-anthropic", "1.7.10"),
-        "google_genai": ("langchain-google-genai", "4.5.0"),
-        "ollama": ("langchain-ollama", "1.1.0"),
-        "openai": ("langchain-openai", "1.8.0"),
+        "anthropic": ("langchain-anthropic", "1.9.3"),
+        "google_genai": ("langchain-google-genai", "4.6.1"),
+        "ollama": ("langchain-ollama", "1.2.0"),
+        "openai": ("langchain-openai", "1.8.11"),
     },
     "typescript": {
         "anthropic": ("@langchain/anthropic", "1.6.5"),

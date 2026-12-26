@@ -36,7 +36,7 @@
     "default_sdk_language": "python",
     "runtimes": {
       "python": {
-        "sdk_version": "0.7.38",
+        "sdk_version": "0.7.56",
         "worker": "scripts/deepagents_worker.py"
       },
       "typescript": {

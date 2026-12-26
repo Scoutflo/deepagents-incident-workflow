@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-EXPECTED_DEEPAGENTS_VERSION = "0.7.38"
+EXPECTED_DEEPAGENTS_VERSION = "0.7.56"
 MAX_REQUEST_BYTES = 128 * 1024
 MAX_FINAL_RESPONSE_BYTES = 32 * 1024
 MAX_TURNS = 20
@@ -32,10 +32,10 @@ PROFILE_ENTRY_POINT_GROUPS = (
     "deepagents.harness_profiles",
 )
 EXPECTED_PROVIDER_PACKAGES = {
-    "anthropic": ("langchain-anthropic", "1.7.10"),
-    "google_genai": ("langchain-google-genai", "4.5.0"),
-    "ollama": ("langchain-ollama", "1.1.0"),
-    "openai": ("langchain-openai", "1.8.0"),
+    "anthropic": ("langchain-anthropic", "1.9.3"),
+    "google_genai": ("langchain-google-genai", "4.6.1"),
+    "ollama": ("langchain-ollama", "1.2.0"),
+    "openai": ("langchain-openai", "1.8.11"),
 }
 INVOCATION_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 PROVIDER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/+@-]{0,127}$")
@@ -590,7 +590,7 @@ def build_bounded_agent(
 
     backend = FilesystemBackend(root_dir=workspace, virtual_mode=True)
     # The explicit preflight above rejects installed plugins, and this exact-version
-    # guard remains a controller-owned defense around Deep Agents 0.7.38.
+    # guard remains a controller-owned defense around Deep Agents 0.7.56.
     _builtin_profiles.entry_points = lambda **_kwargs: ()
     permissions = _permissions(packet)
     register_harness_profile(

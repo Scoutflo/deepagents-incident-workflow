@@ -33,6 +33,13 @@ case "${python_version}" in
     ;;
 esac
 
+# The Python 3.11 lock is resolved for CPython 3.11.5 and newer.
+if ! "${python_bin}" -I -c 'import sys; raise SystemExit(sys.version_info < (3, 11, 5))'; then
+  printf 'Python 3.11.5 or newer is required; found an older 3.11 patch via %s.\n' \
+    "${python_bin}" >&2
+  exit 1
+fi
+
 if [[ "${runtime_dir}" != "${repository_root}/.deepagents-runtime" ]]; then
   printf '%s\n' 'DEEPAGENTS_RUNTIME_DIR must point to the repository .deepagents-runtime directory.' >&2
   exit 1
@@ -117,11 +124,11 @@ if actual != expected:
     )
 
 expected_direct = {
-    "deepagents": "0.7.38",
-    "langchain-anthropic": "1.7.10",
-    "langchain-google-genai": "4.5.0",
-    "langchain-ollama": "1.1.0",
-    "langchain-openai": "1.8.0",
+    "deepagents": "0.7.56",
+    "langchain-anthropic": "1.9.3",
+    "langchain-google-genai": "4.6.1",
+    "langchain-ollama": "1.2.0",
+    "langchain-openai": "1.8.11",
 }
 actual_direct = {package: version(package) for package in expected_direct}
 if actual_direct != expected_direct:

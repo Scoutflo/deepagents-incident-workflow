@@ -17,7 +17,7 @@ def valid_record() -> dict[str, object]:
         "schema_version": 1,
         "at": "2026-08-25T16:41:17+00:00",
         "runtime": "deepagents",
-        "runtime_version": "0.7.38",
+        "runtime_version": "0.7.56",
         "network_request_made": False,
         "network_attempts": 0,
         "model": "openai:gpt-5.2-codex (scripted, no transport)",

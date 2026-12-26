@@ -64,7 +64,7 @@ def validate_record(record: Any) -> list[str]:
 
     expected_strings = {
         "runtime": "deepagents",
-        "runtime_version": "0.7.38",
+        "runtime_version": "0.7.56",
         "model": "openai:gpt-5.2-codex (scripted, no transport)",
         "profile_provider": "openai",
     }

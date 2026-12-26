@@ -199,7 +199,7 @@ class DependencyQualificationTests(unittest.TestCase):
         )
         qualification._validated_upstream_url(
             "https://api.github.com/advisories?"
-            "affects=deepagents%400.7.38&ecosystem=pip&per_page=100"
+            "affects=deepagents%400.7.56&ecosystem=pip&per_page=100"
         )
         for url in (
             "http://pypi.org/pypi/deepagents/json",
@@ -208,7 +208,7 @@ class DependencyQualificationTests(unittest.TestCase):
             "https://api.github.com/repos/unrelated/project/commits",
             "https://api.github.com/advisories?ecosystem=pip&per_page=100",
             "https://api.github.com/advisories?"
-            "affects=deepagents%400.7.38&ecosystem=npm&per_page=100",
+            "affects=deepagents%400.7.56&ecosystem=npm&per_page=100",
         ):
             with self.subTest(url=url), self.assertRaises(qualification.QualificationError):
                 qualification._validated_upstream_url(url)
@@ -220,7 +220,7 @@ class DependencyQualificationTests(unittest.TestCase):
             )
             advisory_headers = qualification._request_headers(
                 "https://api.github.com/advisories?"
-                "affects=deepagents%400.7.38&ecosystem=pip&per_page=100"
+                "affects=deepagents%400.7.56&ecosystem=pip&per_page=100"
             )
             pypi_headers = qualification._request_headers("https://pypi.org/pypi/deepagents/json")
             docs_headers = qualification._request_headers(
@@ -366,7 +366,7 @@ class DependencyQualificationTests(unittest.TestCase):
                 "active GitHub advisories affect qualified locks",
             ),
         ):
-            qualification.advisory_snapshot({"deepagents": "0.7.38"})
+            qualification.advisory_snapshot({"deepagents": "0.7.56"})
 
     def test_committed_advisory_evidence_rejects_tampering(self) -> None:
         snapshot = qualification.load_snapshot(qualification.QUALIFICATION_PATH)

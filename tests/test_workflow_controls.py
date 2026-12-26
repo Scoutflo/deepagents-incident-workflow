@@ -343,7 +343,7 @@ class WorkflowControlTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, "29.0.0|arm64\n", "")
             if args[:3] == ["docker", "image", "inspect"]:
                 return subprocess.CompletedProcess(args, 1, "", "missing")
-            return subprocess.CompletedProcess(args, 0, "0.7.38\n", "")
+            return subprocess.CompletedProcess(args, 0, "0.7.56\n", "")
 
         with (
             mock.patch.object(runner.Path, "cwd", return_value=runner.PACKAGE_ROOT),
