@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Requalified `deepagents==0.7.56` and `deepagents@1.18.0` at a 2026-12-26
+  cutoff. The Python graph no longer contains the `orjson` and `wcmatch`
+  versions affected by published advisories and now requires CPython 3.11.5 or
+  newer on the 3.11 line.
+- Repaired the upstream drift check after the official documentation indexes
+  moved. Unavailable documentation is still a failure but no longer hides
+  advisory, release, source, or license drift, and the TypeScript comparison
+  runs even when the Python comparison fails.
+- Accepted the `medium` severity spelling returned by the GitHub REST advisory
+  API so those findings are reported instead of rejected as malformed.
+- Refreshed the Python Alpine and OpenSearch 3.10.1 images and rebound every
+  synthetic-only vulnerability exception through 2027-01-25.
 - Qualified `deepagents==0.7.38` and `deepagents@1.16.5` with refreshed exact
   Python and npm locks, current source provenance, zero exact-version Python
   advisory findings, a zero-finding production npm audit, and the current

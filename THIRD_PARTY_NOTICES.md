@@ -6,27 +6,27 @@ The optional SDK integration and local examples use separately distributed compo
 
 | Component | Use | License |
 |---|---|---|
-| [Deep Agents Python](https://github.com/langchain-ai/deepagents) 0.7.38 | External Python candidate-authoring SDK | MIT, LangChain contributors |
-| [Deep Agents JavaScript](https://github.com/langchain-ai/deepagentsjs) 1.16.5 | External TypeScript candidate-authoring SDK | MIT, LangChain contributors |
-| [LangChain Python Anthropic](https://github.com/langchain-ai/langchain) 1.7.10 | Optional Python Anthropic model integration | MIT, LangChain contributors |
-| [LangChain Python Google GenAI](https://github.com/langchain-ai/langchain-google) 4.5.0 | Optional Python Google model integration | MIT, LangChain contributors |
-| [LangChain Python Ollama](https://github.com/langchain-ai/langchain) 1.1.0 | Optional Python Ollama model integration | MIT, LangChain contributors |
-| [LangChain Python OpenAI](https://github.com/langchain-ai/langchain) 1.8.0 | Optional Python OpenAI model integration | MIT, LangChain contributors |
-| [LangChain JavaScript Anthropic](https://github.com/langchain-ai/langchainjs) 1.6.5 | Optional TypeScript Anthropic model integration | MIT, LangChain contributors |
-| [LangChain JavaScript Google GenAI](https://github.com/langchain-ai/langchainjs) 2.3.6 | Optional TypeScript Google model integration | MIT, LangChain contributors |
-| [LangChain JavaScript Ollama](https://github.com/langchain-ai/langchainjs) 1.3.0 | Optional TypeScript Ollama model integration | MIT, LangChain contributors |
-| [LangChain JavaScript OpenAI](https://github.com/langchain-ai/langchainjs) 1.8.4 | Optional TypeScript OpenAI model integration | MIT, LangChain contributors |
-| [LangGraph](https://github.com/langchain-ai/langgraph) 1.2.22 | Qualified transitive graph runtime | MIT, LangChain contributors |
-| [LangChain](https://github.com/langchain-ai/langchain) 1.5.0 | Qualified transitive agent runtime | MIT, LangChain contributors |
-| [LangSmith SDK](https://github.com/langchain-ai/langsmith-sdk) 0.14.17 | Qualified transitive SDK; tracing disabled by default | MIT, LangChain contributors |
-| [LangChain JavaScript](https://github.com/langchain-ai/langchainjs) 1.6.6 | TypeScript agent runtime; external npm package | MIT, LangChain contributors |
-| [LangGraph JavaScript](https://github.com/langchain-ai/langgraphjs) 1.7.4 | TypeScript graph runtime; external npm package | MIT, LangChain contributors |
-| [LangSmith JavaScript SDK](https://github.com/langchain-ai/langsmith-sdk) 0.12.0 | TypeScript transitive SDK; tracing disabled | MIT, LangChain contributors |
+| [Deep Agents Python](https://github.com/langchain-ai/deepagents) 0.7.56 | External Python candidate-authoring SDK | MIT, LangChain contributors |
+| [Deep Agents JavaScript](https://github.com/langchain-ai/deepagentsjs) 1.18.0 | External TypeScript candidate-authoring SDK | MIT, LangChain contributors |
+| [LangChain Python Anthropic](https://github.com/langchain-ai/langchain) 1.9.3 | Optional Python Anthropic model integration | MIT, LangChain contributors |
+| [LangChain Python Google GenAI](https://github.com/langchain-ai/langchain-google) 4.6.1 | Optional Python Google model integration | MIT, LangChain contributors |
+| [LangChain Python Ollama](https://github.com/langchain-ai/langchain) 1.2.0 | Optional Python Ollama model integration | MIT, LangChain contributors |
+| [LangChain Python OpenAI](https://github.com/langchain-ai/langchain) 1.8.11 | Optional Python OpenAI model integration | MIT, LangChain contributors |
+| [LangChain JavaScript Anthropic](https://github.com/langchain-ai/langchainjs) 1.6.12 | Optional TypeScript Anthropic model integration | MIT, LangChain contributors |
+| [LangChain JavaScript Google GenAI](https://github.com/langchain-ai/langchainjs) 2.3.12 | Optional TypeScript Google model integration | MIT, LangChain contributors |
+| [LangChain JavaScript Ollama](https://github.com/langchain-ai/langchainjs) 1.3.2 | Optional TypeScript Ollama model integration | MIT, LangChain contributors |
+| [LangChain JavaScript OpenAI](https://github.com/langchain-ai/langchainjs) 1.9.1 | Optional TypeScript OpenAI model integration | MIT, LangChain contributors |
+| [LangGraph](https://github.com/langchain-ai/langgraph) 1.3.6 | Qualified transitive graph runtime | MIT, LangChain contributors |
+| [LangChain](https://github.com/langchain-ai/langchain) 1.7.1 | Qualified transitive agent runtime | MIT, LangChain contributors |
+| [LangSmith SDK](https://github.com/langchain-ai/langsmith-sdk) 0.18.3 | Qualified transitive SDK; tracing disabled by default | MIT, LangChain contributors |
+| [LangChain JavaScript](https://github.com/langchain-ai/langchainjs) 1.6.14 | TypeScript agent runtime; external npm package | MIT, LangChain contributors |
+| [LangGraph JavaScript](https://github.com/langchain-ai/langgraphjs) 1.8.2 | TypeScript graph runtime; external npm package | MIT, LangChain contributors |
+| [LangSmith JavaScript SDK](https://github.com/langchain-ai/langsmith-sdk) 0.16.2 | TypeScript transitive SDK; tracing disabled | MIT, LangChain contributors |
 | [Node.js](https://nodejs.org/) 22.23.2 Alpine container image | TypeScript SDK smoke runtime | MIT and bundled component licenses |
 | [Python](https://www.python.org/) 3.12 container image | Verifier runtime | Python Software Foundation License |
 | [PostgreSQL](https://www.postgresql.org/) 14.25 | Disposable relational state | PostgreSQL License |
 | [Apache Kafka](https://kafka.apache.org/) 4.3.2 | Disposable event transport | Apache-2.0 |
-| [OpenSearch](https://opensearch.org/) 3.9.0 | Disposable search state | Apache-2.0 |
+| [OpenSearch](https://opensearch.org/) 3.10.1 | Disposable search state | Apache-2.0 |
 | [Psycopg](https://www.psycopg.org/) 3.2.9 | PostgreSQL client in the verifier image | LGPL-3.0-only |
 | [kafka-python](https://github.com/dpkp/kafka-python) 2.3.2 | Kafka client in the verifier image | Apache-2.0 |
 | [typing-extensions](https://github.com/python/typing_extensions) 4.16.0 | Psycopg compatibility dependency | PSF-2.0 |

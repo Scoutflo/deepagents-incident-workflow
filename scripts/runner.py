@@ -246,7 +246,7 @@ if len(DEEPAGENTS_REQUIRED_TEST_ARGV) > 20 or any(
     raise RuntimeError("trusted workflow policy required test argv is too large")
 DEEPAGENTS_REQUIRED_TEST = shlex.join(DEEPAGENTS_REQUIRED_TEST_ARGV)
 CANDIDATE_TEST_IMAGE = (
-    "python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
+    "python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc"
 )
 CANDIDATE_TEST_ENVIRONMENT = (
     "HOME=/tmp",

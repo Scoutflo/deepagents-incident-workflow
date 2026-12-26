@@ -20,10 +20,10 @@ documentation snapshots.
   package/version GitHub Advisory Database results, and all 36 Deep Agents
   Python plus 17 Deep Agents Code documentation pages.
 - `typescript-runtime/package-lock.json` is a lockfile v3 containing exact
-  versions, official npm registry URLs, and SHA-512 integrity for all 82
+  versions, official npm registry URLs, and SHA-512 integrity for all 83
   TypeScript runtime/build packages. Lifecycle scripts are forbidden.
 - `security/typescript-dependency-qualification.json` binds that lock to Node
-  22.23.2, npm 10.9.8, `deepagents@1.16.5`, its official npm tarball,
+  22.23.2, npm 10.9.8, `deepagents@1.18.0`, its official npm tarball,
   `langchain-ai/deepagentsjs` tag and commit, license totals, audit result, and
   the official JavaScript and Code overview pages.
 
@@ -76,11 +76,16 @@ release.
 
 ## Current qualified state
 
-The 2026-11-16 controlled refresh replaces the affected dependency graphs with
-`deepagents==0.7.38` and `deepagents@1.16.5`. The Python locks contain 63 exact
-packages, including `langgraph==1.2.22` and `langgraph-sdk==0.4.14`; the
+The 2026-12-26 controlled refresh replaces the affected dependency graphs with
+`deepagents==0.7.56` and `deepagents@1.18.0`. The Python locks contain 63 exact
+packages, including `langgraph==1.3.6` and `langgraph-sdk==0.4.17`; the
 captured exact package/version GitHub Advisory Database queries report zero
-findings for every entry. The TypeScript lock contains 82 packages, including
+findings for every entry. This refresh removed `orjson==3.13.0`, which has active
+advisories and no fixed release, because upstream moved to `meteorjson`; and
+replaced the affected `wcmatch==12.0.3` with `13.0.2`. `meteorjson` describes
+itself as a temporary fork with maintenance ending 2027-05-31, so its status must
+be reviewed at each refresh. The fixed graph requires CPython 3.11.5 or newer on
+the Python 3.11 line, and the installer rejects older patches. The TypeScript lock contains 83 packages, including
 `zod@4.6.7`, and its production-only `npm audit` reports zero vulnerabilities.
 
 Qualification rejects an omitted package, version mismatch, malformed advisory
