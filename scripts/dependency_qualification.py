@@ -34,8 +34,10 @@ LOCK_PATHS = {
 DEPENDENCY_POLICY = json.loads(DEPENDENCY_POLICY_PATH.read_text(encoding="utf-8"))
 RESOLVER_POLICY = DEPENDENCY_POLICY["resolver"]
 RESOLUTION_CUTOFF = RESOLVER_POLICY["resolution_cutoff"]
-PYTHON_DOC_INDEX = "https://docs.langchain.com/_llms/agent-development-lifecycle/build/python.txt"
-CODE_DOC_INDEX = "https://docs.langchain.com/_llms/products-and-setup.txt"
+# The official documentation site publishes one Python build index that lists
+# both the Deep Agents SDK pages and the Deep Agents Code pages.
+PYTHON_DOC_INDEX = "https://docs.langchain.com/_llms/agent-runtime/build/python.txt"
+CODE_DOC_INDEX = PYTHON_DOC_INDEX
 PYTHON_DOC_PREFIX = "https://docs.langchain.com/oss/python/deepagents/"
 CODE_DOC_PREFIX = "https://docs.langchain.com/oss/deepagents/code/"
 EXPECTED_DOC_COUNTS = {"python": 36, "code": 17}
@@ -110,6 +112,8 @@ DOCUMENTATION_SOURCE_OVERRIDES = {
     )
 }
 ADVISORY_SOURCE = "https://api.github.com/advisories"
+# The REST advisory API reports "medium"; "moderate" is the GraphQL spelling.
+ADVISORY_SEVERITIES = {"low", "medium", "moderate", "high", "critical", "unknown"}
 ADVISORY_AFFECTS_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}@[A-Za-z0-9][A-Za-z0-9.!+_-]{0,127}$")
 
 TRACKED_GITHUB_REPOSITORIES = {
@@ -388,7 +392,7 @@ def github_advisories(name: str, version: str) -> list[dict[str, str | None]]:
                 record["ghsa_id"],
             )
             is None
-            or record["severity"] not in {"low", "moderate", "high", "critical"}
+            or record["severity"] not in ADVISORY_SEVERITIES
             or type(record["published_at"]) is not str
             or type(record["updated_at"]) is not str
             or record["withdrawn_at"] is not None
@@ -467,8 +471,12 @@ def github_path_commit(repository: str, scoped_path: str) -> str:
 
 
 def documentation_urls() -> dict[str, list[str]]:
-    python_text = _request_bytes(PYTHON_DOC_INDEX).decode("utf-8")
-    code_text = _request_bytes(CODE_DOC_INDEX).decode("utf-8")
+    index_text = {
+        index: _request_bytes(index).decode("utf-8")
+        for index in sorted({PYTHON_DOC_INDEX, CODE_DOC_INDEX})
+    }
+    python_text = index_text[PYTHON_DOC_INDEX]
+    code_text = index_text[CODE_DOC_INDEX]
     python_urls = sorted(
         {url for url in DOC_URL_RE.findall(python_text) if url.startswith(PYTHON_DOC_PREFIX)}
     )
@@ -508,7 +516,7 @@ def documentation_snapshot() -> dict[str, Any]:
     }
 
 
-def capture_snapshot() -> dict[str, Any]:
+def capture_snapshot(documentation: dict[str, Any] | None = None) -> dict[str, Any]:
     lock_targets: dict[str, Any] = {}
     package_versions: dict[str, str] = {}
     selected_artifacts: dict[str, set[str]] = {}
@@ -601,7 +609,9 @@ def capture_snapshot() -> dict[str, Any]:
             "pypi_latest": latest,
             "git_refs": refs,
             "source_paths": source_paths,
-            "documentation": documentation_snapshot(),
+            "documentation": (
+                documentation_snapshot() if documentation is None else documentation
+            ),
         },
     }
 
@@ -941,8 +951,17 @@ def compare_online(snapshot: dict[str, Any]) -> list[str]:
     issues = validate_snapshot(snapshot)
     if issues:
         return issues
-    current = capture_snapshot()
-    for section in ("advisories", "pypi_latest", "git_refs", "source_paths", "documentation"):
+    # A moved or unavailable documentation page still fails the comparison, but
+    # it must not hide advisory, release, source, provenance, or license drift.
+    sections = ["advisories", "pypi_latest", "git_refs", "source_paths", "documentation"]
+    try:
+        documentation = documentation_snapshot()
+    except (OSError, UnicodeError, QualificationError) as exc:
+        issues.append(f"official documentation evidence is unavailable: {exc}")
+        documentation = {}
+        sections.remove("documentation")
+    current = capture_snapshot(documentation)
+    for section in sections:
         if current["upstream"][section] != snapshot["upstream"][section]:
             issues.append(f"upstream drift detected in {section}")
     if current["package_provenance"] != snapshot["package_provenance"]:

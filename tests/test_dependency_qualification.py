@@ -279,6 +279,78 @@ class DependencyQualificationTests(unittest.TestCase):
             f"upstream request failed with HTTP 404: {url}",
         )
 
+    def test_documentation_indexes_use_the_published_build_index(self) -> None:
+        index = "https://docs.langchain.com/_llms/agent-runtime/build/python.txt"
+        self.assertEqual(qualification.PYTHON_DOC_INDEX, index)
+        self.assertEqual(qualification.CODE_DOC_INDEX, index)
+        python_pages = [
+            f"{qualification.PYTHON_DOC_PREFIX}page-{number}.md"
+            for number in range(qualification.EXPECTED_DOC_COUNTS["python"])
+        ]
+        code_pages = [
+            f"{qualification.CODE_DOC_PREFIX}page-{number}.md"
+            for number in range(
+                qualification.EXPECTED_DOC_COUNTS["code"]
+                - len(qualification.DOCUMENTATION_SOURCE_OVERRIDES)
+            )
+        ]
+        body = "\n".join(
+            f"- [page]({url})"
+            for url in [*python_pages, *code_pages, "https://docs.langchain.com/oss/other.md"]
+        ).encode("utf-8")
+        with mock.patch.object(qualification, "_request_bytes", return_value=body) as request:
+            inventories = qualification.documentation_urls()
+        request.assert_called_once_with(index)
+        self.assertEqual(inventories["python"], sorted(python_pages))
+        self.assertEqual(
+            inventories["code"],
+            sorted([*code_pages, *qualification.DOCUMENTATION_SOURCE_OVERRIDES]),
+        )
+
+    def test_unavailable_documentation_does_not_mask_other_upstream_drift(self) -> None:
+        snapshot = qualification.load_snapshot(qualification.QUALIFICATION_PATH)
+        current = copy.deepcopy(snapshot)
+        current["upstream"]["pypi_latest"]["deepagents"]["version"] = "999.0.0"
+        failure = qualification.QualificationError(
+            f"upstream request failed with HTTP 404: {qualification.PYTHON_DOC_INDEX}"
+        )
+
+        def capture(documentation: dict | None = None) -> dict:
+            self.assertEqual(documentation, {})
+            return current
+
+        with (
+            mock.patch.object(qualification, "documentation_snapshot", side_effect=failure),
+            mock.patch.object(qualification, "capture_snapshot", side_effect=capture),
+        ):
+            issues = qualification.compare_online(snapshot)
+        self.assertEqual(
+            issues,
+            [
+                f"official documentation evidence is unavailable: {failure}",
+                "upstream drift detected in pypi_latest",
+            ],
+        )
+
+    def test_rest_advisory_severity_spelling_is_reported_as_a_finding(self) -> None:
+        row = {
+            "ghsa_id": "GHSA-2345-6789-cfgh",
+            "severity": "medium",
+            "published_at": "2026-12-01T00:00:00Z",
+            "updated_at": "2026-12-01T00:00:00Z",
+            "withdrawn_at": None,
+        }
+        with mock.patch.object(qualification, "_request_json", return_value=[row]):
+            findings = qualification.github_advisories("example", "1.0.0")
+        self.assertEqual(findings, [row])
+        with mock.patch.object(
+            qualification, "_request_json", return_value=[{**row, "severity": "urgent"}]
+        ):
+            with self.assertRaisesRegex(
+                qualification.QualificationError, "advisory metadata is invalid"
+            ):
+                qualification.github_advisories("example", "1.0.0")
+
     def test_advisory_snapshot_fails_closed_on_active_finding(self) -> None:
         finding = {
             "ghsa_id": "GHSA-2345-6789-cfgh",
